@@ -14,7 +14,7 @@ Conferida no código. **✅ Feito** quer dizer que o épico está no código. **
 |---|---|---|
 | **1 — MVP, com a IA no atendimento** | E1–E11, E27–E29 | **E12:** backup diário (o Supabase está no plano Free). Sentry (api e web) e Bull Board estão no ar desde 30/10/2026. |
 | **2 — Pós-MVP** | E13–E15, E17, E26, E30 | **E16:** entrar no painel de um restaurante para suporte (impersonação auditada). **E18:** Inbox para tablet. **E32–E39:** reputação e avaliações. **E40 (parcial):** no código desde 02/11/2026; falta testar com a API real do Cardápio Web e com um pedido real do iFood. **E47:** recado do cliente para o entregador; entrou no roadmap em 12/11/2026, não começou. |
-| **3 — Campanhas** | — | **E19:** os módulos já são ligados por restaurante pela plataforma; falta o estado bloqueado do módulo Campanhas. **E25:** a assinatura do Dish Desk pela Stripe existe; falta a cobrança do módulo. **E20–E24, E45–E46:** não começaram. |
+| **3 — Campanhas** | — | **E19:** os módulos já são ligados por restaurante pela plataforma; falta o estado bloqueado do módulo Campanhas. **E25:** a assinatura do Dish Desk pela Stripe existe; falta a cobrança do módulo. **E20–E24, E45–E46:** não começaram. **E49:** agente que analisa a base de cada restaurante, monta o plano de disparos (recuperação, retenção) e manda executar; entrou em 29/11/2026 para análise. |
 | **4 — Agente de implantação e suporte** | — | **E31:** falta o teste com o Chrome de verdade. |
 | **5 — Cardápio digital próprio e pedido pela IA** | — | **E41–E44:** entraram no roadmap em 11/11/2026; não começaram. |
 
@@ -493,10 +493,35 @@ Pedido do usuário em 11/11/2026: o disparo de campanhas segue os métodos da [R
 - Pedido com o cupom ou pelo link da campanha conta como **conversão certa**. Outro pedido do cliente dentro da janela (configurável por grupo RFV) conta como **conversão provável**, mostrada à parte. Pedidos do iFood e do Cardápio Web entram na janela, porque o cliente pode voltar por lá.
 - Como admin, quero ver receita, pedidos, clientes recuperados (voltaram depois de estar em risco ou perdidos), custo (mensagens e desconto dado) e retorno.
 
-### Ordem sugerida (Fase 3)
-`E19 Gating → E21 Templates → E20 Segmentos → E22 Criação → E23 Disparo → E24 Relatório → E25 Faturamento → E45 Automações → E46 Receita atribuída`
+#### E49 — Agente de estratégia de disparos (recuperação e retenção) · **G** · depende de: E20, E23, E44, E45, E46 · **🔍 Em análise**
+Pedido do usuário em 29/11/2026: analisar a possibilidade de a estratégia de venda por disparos ficar a cargo de um agente. Ainda não é para construir; primeiro decidir se vale e como.
+- Como restaurante, quero que um agente **analise a minha base** (grupos RFV do E20, tag "Em recuperação", clientes sumidos, recorrentes, novos, aniversariantes, ticket médio, produto preferido, canal de origem) e me diga onde está a venda perdida.
+- Como restaurante, quero que o agente **monte um plano** para cada objetivo: recuperar quem sumiu, manter os recorrentes, fazer o novo cliente voltar e subir o ticket. O plano traz público, mensagem, cupom (E44), canal, dia e horário, e o resultado esperado, com o porquê de cada escolha.
+- **Exemplos de estratégia por tipo de cliente** (o agente monta uma para cada tipo; os dois primeiros são do usuário, os outros são hipóteses a validar com os dados de cada restaurante):
+  - **Sumido há muito tempo:** disparar no **sábado e no domingo**, quando o cliente já está mais propenso a pedir. O fim de semana facilita a volta.
+  - **Recorrente:** dar a vantagem **durante a semana**, nos dias de movimento menor. Com a vantagem, a venda sai mais fácil e enche o dia fraco sem disputar o fim de semana, que já vende sozinho.
+  - **Em risco** (pedia sempre e espaçou): agir antes de virar sumido, no dia e no horário em que ele costumava pedir, com um cupom menor que o de recuperação.
+  - **Cliente novo** (um pedido só): mensagem de segundo pedido alguns dias depois do primeiro, perto do mesmo dia da semana, com o produto que ele pediu ou um parecido.
+  - **Campeão / VIP:** sem desconto, com novidade, prioridade ou um mimo. Desconto para quem já pede muito tira margem à toa.
+  - **Ticket baixo e frequente:** combo ou adicional que suba o ticket (bebida, sobremesa; ver E48), não desconto no pedido.
+  - **Aniversariante:** vantagem na semana do aniversário, válida para o dia que ele escolher.
+  - **Em recuperação** (teve problema e avaliou mal): pedido de desculpas no tom da personalidade, com o cupom de recuperação (E44), sem esperar o fim de semana.
+  - O agente confere cada regra nos dados do restaurante (dias e horários de pico e de vale, dia em que cada cliente costuma pedir) e troca a regra que não converter.
+- Como restaurante, quero que o agente **mande executar** o plano: cria as campanhas (E22) e liga as automações (E45) com o motor de disparo (E23).
+- Como restaurante, quero que o agente **acompanhe o resultado** pela receita atribuída (E46) e ajuste o plano seguinte (troca mensagem, cupom ou horário do que não converteu).
+- O agente segue as mesmas travas das campanhas: opt-in, opt-out, limite semanal de mensagens por cliente e a personalidade do atendimento (CLAUDE.md §10).
+- A analisar antes de construir:
+  - **Autonomia:** o agente executa sozinho, executa só depois de o dono aprovar o plano, ou começa pedindo aprovação e ganha autonomia com o tempo.
+  - **Limites que o dono define:** desconto máximo, gasto máximo com mensagens e quantos disparos por semana.
+  - **Risco do número:** com o WhatsApp pela Evolution (QR Code), disparo em volume pode banir o número do restaurante (ver "Decidir antes do E21"). O agente precisa respeitar um ritmo seguro ou usar a API oficial.
+  - **Modelo e custo:** qual modelo roda a análise e o plano, com que frequência (semanal?) e quanto custa por restaurante.
+  - **Base mínima:** a partir de quantos clientes e pedidos a análise faz sentido.
+  - **Venda:** se entra no módulo Campanhas ou é um add-on à parte.
 
-O E25 pode começar em paralelo a partir do E19. A ativação pode ser manual (Super Admin) até o faturamento ficar pronto. O E45 e o E46 esperam o cardápio próprio e os cupons (E41 e E44, Fase 5).
+### Ordem sugerida (Fase 3)
+`E19 Gating → E21 Templates → E20 Segmentos → E22 Criação → E23 Disparo → E24 Relatório → E25 Faturamento → E45 Automações → E46 Receita atribuída → E49 Agente de disparos`
+
+O E25 pode começar em paralelo a partir do E19. A ativação pode ser manual (Super Admin) até o faturamento ficar pronto. O E45 e o E46 esperam o cardápio próprio e os cupons (E41 e E44, Fase 5). O E49 vem por último porque usa todos os outros; a análise dele pode ser feita antes.
 
 ---
 
