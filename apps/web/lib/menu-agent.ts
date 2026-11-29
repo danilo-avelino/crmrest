@@ -129,15 +129,20 @@ export type SimulationResponse = {
   events: string[];
   toolCalls: { name: string; input: unknown; output: unknown; isError: boolean }[];
   cart: SimulationCart | null;
+  /** Fotos dos itens que a IA mostrou (mostrar_item): saem antes da resposta, com o nome e os preços na legenda. */
+  photos?: { url: string; caption: string }[];
 };
 
-/** Uma linha da caixa de teste: o cliente (esquerda), o agente (direita) ou um aviso da simulação (âmbar, centralizado). */
-export type SimulationLine = { kind: "user" | "assistant" | "note"; text: string };
+/**
+ * Uma linha da caixa de teste: o cliente (esquerda), o agente (direita), a foto de um item que o agente mandou (direita,
+ * com a legenda) ou um aviso da simulação (âmbar, centralizado).
+ */
+export type SimulationLine = { kind: "user" | "assistant" | "note"; text: string } | { kind: "photo"; text: string; url: string };
 
 /** O que a API recebe: só as mensagens do cliente e do agente (os avisos ficam de fora) e o carrinho da volta anterior. */
 export function simulationBody(lines: SimulationLine[], cart: SimulationCart | null, salesOffers: string[] = []) {
   return {
-    messages: lines.filter((line) => line.kind !== "note").map((line) => ({ role: line.kind as "user" | "assistant", text: line.text })),
+    messages: lines.filter((line) => line.kind === "user" || line.kind === "assistant").map((line) => ({ role: line.kind as "user" | "assistant", text: line.text })),
     ...(cart && { cart }),
     ...(salesOffers.length && { salesOffers }),
   };
@@ -146,6 +151,7 @@ export function simulationBody(lines: SimulationLine[], cart: SimulationCart | n
 /** As linhas que a resposta da simulação acrescenta à conversa: a resposta do agente e, abaixo, os avisos (o que a equipe veria). */
 export function linesOfResponse(response: SimulationResponse): SimulationLine[] {
   const lines: SimulationLine[] = [];
+  if (response.reply) for (const photo of response.photos ?? []) lines.push({ kind: "photo", text: photo.caption, url: photo.url });
   if (response.reply) lines.push({ kind: "assistant", text: response.reply });
   const tools = [...new Set(response.toolCalls.map((call) => call.name))];
   if (tools.length) lines.push({ kind: "note", text: `Simulação: a IA consultou ${tools.join(", ")}` });

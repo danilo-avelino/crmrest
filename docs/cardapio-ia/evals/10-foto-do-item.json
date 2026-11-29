@@ -1,0 +1,42 @@
+{
+  "descricao": "Pedido por descrição ou nome aproximado: o agente acha o item, usa mostrar_item (a foto sai com o nome e os preços na legenda) e pergunta se é esse e o tamanho, sem adicionar antes da confirmação. No seed, Calabresa, Margherita e Portuguesa têm foto; Frango com Catupiry não.",
+  "cenarios": [
+    {
+      "id": "foto-pizza-de-linguica",
+      "titulo": "\"Pizza de linguiça\": mostra a foto da Calabresa e pergunta o tamanho",
+      "tema": "pedido-simples",
+      "turnos": [
+        {
+          "cliente": "quero uma pizza de linguiça",
+          "espera": { "ferramentas": ["mostrar_item"], "carrinho": { "vazio": true }, "respostaContem": ["tamanho|qual"] }
+        },
+        {
+          "cliente": "essa mesmo, grande",
+          "espera": { "ferramentas": ["adicionar_ao_carrinho"], "carrinho": { "itens": [{ "nome": "calabresa", "tamanho": "grande" }] } }
+        }
+      ]
+    },
+    {
+      "id": "foto-pizza-de-frango-sem-foto",
+      "titulo": "\"Pizza de frango\": o item não tem foto, então escreve o nome e o preço e pergunta se é esse",
+      "tema": "pedido-simples",
+      "turnos": [
+        {
+          "cliente": "tem pizza de frango?",
+          "espera": { "algumaFerramenta": ["mostrar_item", "detalhar_item"], "carrinho": { "vazio": true }, "respostaContem": ["catupiry", "R\\$"] }
+        }
+      ]
+    },
+    {
+      "id": "foto-nome-exato-sem-foto",
+      "titulo": "Nome exato e tamanho: adiciona direto, sem mostrar a foto",
+      "tema": "pedido-simples",
+      "turnos": [
+        {
+          "cliente": "uma margherita grande",
+          "espera": { "ferramentas": ["adicionar_ao_carrinho"], "semFerramentas": ["mostrar_item"], "carrinho": { "itens": [{ "nome": "margherita", "tamanho": "grande" }] } }
+        }
+      ]
+    }
+  ]
+}

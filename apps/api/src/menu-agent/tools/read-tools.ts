@@ -1,6 +1,7 @@
 import { businessHoursOf, dayHoursLabel, effectivePaymentMethods, closedAt, menuStoreOf, pausedOf, reopeningAt } from "@dishdesk/shared";
 import { z } from "zod";
 import { type DeliveryAddress, feeRangeOf, quoteDelivery, scheduleSlots } from "../../menu/delivery.js";
+import { geocodeAddress, type GeocodeResult } from "../../menu/geocode.js";
 import { availableAt, effectivePrice, type LoadedMenuItem } from "../../menu/menu-catalog.js";
 import { topItems } from "../../menu/menu-stats.js";
 import { type Catalog, defineTool, fromPriceCents, Id, loadCatalog, type Loaded, type MenuAgentDeps, money, refuse, withMenu } from "./context.js";
@@ -69,10 +70,31 @@ export const Location = z.object({ lat: z.number().min(-90).max(90), lng: z.numb
 /** Dica para o modelo quando a cotação falha. */
 export function quoteHint(code: string, byDistrict: boolean): string {
   if (code === "ADDRESS_REQUIRED")
-    return byDistrict ? "Pergunte o bairro do cliente (só o CEP não basta)." : "Peça a localização do WhatsApp ou o endereço completo.";
+    return byDistrict
+      ? "Pergunte o bairro ou o CEP do cliente."
+      : "Peça numa pergunta só a localização do WhatsApp ou o CEP (o número do imóvel fica para depois do CEP). Rua e bairro sem CEP podem não bastar.";
   if (code === "OUT_OF_AREA") return "O endereço está fora da área: ofereça a retirada, se a loja aceitar.";
   if (code === "PICKUP_DISABLED") return "A loja não faz retirada: só entrega.";
   return "A loja ainda não configurou a área de entrega: chame a equipe.";
+}
+
+/**
+ * Endereço digitado em coordenadas (entrega por distância ou área) ou bairro pelo CEP (entrega por bairro). Roda
+ * fora da transação do cardápio: o CEP e o mapa podem levar segundos. null: nada a buscar ou nada achado.
+ */
+export async function locateAddress(
+  deps: MenuAgentDeps,
+  tenantId: string,
+  e: { rua?: string; numero?: string; bairro?: string; cidade?: string; cep?: string } | undefined,
+): Promise<GeocodeResult | null> {
+  if (!e?.cep?.trim() && !e?.rua?.trim()) return null;
+  const tenant = await deps.db.withTenants({ tenantIds: [tenantId] }, (tx) => tx.tenant.findUnique({ where: { id: tenantId }, select: { settings: true } }));
+  const store = menuStoreOf(tenant?.settings);
+  const byDistrict = store.delivery.mode === "BY_DISTRICT";
+  // Por bairro, o CEP só serve para achar o bairro que o cliente não disse.
+  if (byDistrict && (e.bairro?.trim() || !e.cep?.trim())) return null;
+  const query = { cep: e.cep, street: e.rua, number: e.numero, city: e.cidade, storeCity: store.address.city, storeState: store.address.state };
+  return (deps.geocode ?? geocodeAddress)(query, { coords: !byDistrict });
 }
 
 /** Subtotal do carrinho em montagem da conversa (0 sem carrinho), para a cotação da entrega. */
@@ -82,7 +104,7 @@ export function readTools(deps: MenuAgentDeps, subtotalOf: SubtotalOf) {
   const buscar_cardapio = defineTool({
     name: "buscar_cardapio",
     description:
-      "Busca itens do cardápio pelo que o cliente escreveu (tolera erro de escrita, sinônimo e ingrediente). Sem termo, lista as categorias com os itens. Devolve ids para as outras ferramentas.",
+      "Busca itens do cardápio pelo que o cliente escreveu (tolera erro de escrita, sinônimo e ingrediente). Sem termo, lista as categorias com os itens. Com termo, já traz os tamanhos com preço e ids: adicione direto; use detalhar_item só para complementos, meio a meio, ingredientes ou alérgenos.",
     inputSchema: z.object({
       termo: z.string().max(80).optional().describe("O que o cliente pediu, ex.: calabresa, coca, sem lactose"),
       limite: z.number().int().min(1).max(20).default(8),
@@ -103,7 +125,16 @@ export function readTools(deps: MenuAgentDeps, subtotalOf: SubtotalOf) {
         const ids = await searchIds(loaded, input.termo, input.limite);
         const byId = new Map(items.map((i) => [i.id, i]));
         const found = ids.map((id) => byId.get(id)).filter((i) => !!i);
-        return { termo: input.termo, itens: found.map((i) => brief(i, catalog, categoryName.get(i.categoryId))), ...(found.length ? {} : { dica: "Nada parecido no cardápio: ofereça as categorias." }) };
+        const allowsHalf = new Map(categories.map((c) => [c.id, c.allowsHalf]));
+        // Tamanhos e preços já na busca: detalhar_item fica só para complementos, meio a meio, ingredientes e alérgenos.
+        const buyable = (i: (typeof found)[number]) => ({
+          ...brief(i, catalog, categoryName.get(i.categoryId)),
+          ...(i.sizes.length ? { tamanhos: i.sizes.map((s) => ({ tamanhoId: s.id, nome: s.name, preco: money(s.priceCents) })) } : {}),
+          ...(i.optionGroups.some(({ group }) => group.minSelect > 0) ? { complementoObrigatorio: true } : {}),
+          ...(i.optionGroups.length ? { temComplementos: true } : {}),
+          ...(allowsHalf.get(i.categoryId) && i.allowsHalf ? { meioAMeio: true } : {}),
+        });
+        return { termo: input.termo, itens: found.map(buyable), ...(found.length ? {} : { dica: "Nada parecido no cardápio: ofereça as categorias." }) };
       }),
   });
 
@@ -263,22 +294,26 @@ export function readTools(deps: MenuAgentDeps, subtotalOf: SubtotalOf) {
   const calcular_entrega = defineTool({
     name: "calcular_entrega",
     description:
-      "Calcula taxa e prazo da entrega (ou da retirada) para o carrinho atual. Aceita endereço (o bairro basta na entrega por bairro), CEP ou a localização do WhatsApp.",
+      "Calcula taxa e prazo da entrega (ou da retirada) para o carrinho atual. Aceita a localização do WhatsApp, o CEP (com o número, se houver) ou o endereço (o bairro basta na entrega por bairro).",
     inputSchema: z.object({
       modo: z.enum(["entrega", "retirada"]).default("entrega"),
       endereco: AddressInput.optional(),
       cep: z.string().max(9).optional(),
       localizacao: Location.optional(),
     }),
-    handler: (input, ctx) =>
-      withMenu(deps, ctx, async (loaded) => {
+    handler: async (input, ctx) => {
+      const geo =
+        input.modo === "entrega" && !input.localizacao ? await locateAddress(deps, ctx.tenantId, { ...input.endereco, cep: input.endereco?.cep ?? input.cep }) : null;
+      return withMenu(deps, ctx, async (loaded) => {
         const store = menuStoreOf(loaded.settings);
         const { catalog } = await loadCatalog(loaded);
         const subtotalCents = await subtotalOf(loaded, catalog);
-        const address: DeliveryAddress = { district: input.endereco?.bairro ?? null, lat: input.localizacao?.lat ?? null, lng: input.localizacao?.lng ?? null };
+        const point = input.localizacao ?? geo?.at;
+        const address: DeliveryAddress = { district: input.endereco?.bairro ?? geo?.district ?? null, lat: point?.lat ?? null, lng: point?.lng ?? null };
         const quote = quoteDelivery(store, { mode: input.modo === "retirada" ? "PICKUP" : "DELIVERY", subtotalCents, address });
         return formatQuote(quote, subtotalCents, store.delivery.mode === "BY_DISTRICT");
-      }),
+      });
+    },
   });
 
   return [buscar_cardapio, detalhar_item, mais_vendidos, recomendar, verificar_funcionamento, calcular_entrega];

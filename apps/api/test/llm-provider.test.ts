@@ -56,6 +56,33 @@ describe("AnthropicLlmProvider: chat com ferramentas", () => {
     expect(requests[0].tools[0].input_schema).toMatchObject({ type: "object", properties: { termo: { type: "string" } } });
   });
 
+  it("cache: o fim do histórico e o fim da última volta; os DADOS vão depois do histórico, fora do system", async () => {
+    replies = [toolUse("a", "buscar_cardapio", { termo: "x" }), toolUse("b", "buscar_cardapio", { termo: "y" }), text("ok")];
+    await provider().chatWithTools({
+      ...base,
+      context: "DADOS: carrinho vazio",
+      messages: [
+        { role: "user", content: "oi" },
+        { role: "assistant", content: "olá" },
+        { role: "user", content: "tem pizza?" },
+      ],
+      tools: [buscar],
+    });
+    expect(requests[0].system).toEqual([{ type: "text", text: "Você é o atendente.", cache_control: { type: "ephemeral" } }]);
+    expect(requests[0].messages).toEqual([
+      { role: "user", content: "oi" },
+      { role: "assistant", content: "olá" },
+      { role: "user", content: [{ type: "text", text: "tem pizza?", cache_control: { type: "ephemeral" } }] },
+      { role: "system", content: "DADOS: carrinho vazio" },
+    ]);
+    // No máximo 4 pontos de cache: ferramentas, system, fim do histórico e só a última volta do loop.
+    const marks = (request: { messages: { content: unknown }[] }) =>
+      request.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((block: { cache_control?: unknown }) => block.cache_control).length;
+    expect(requests.map(marks)).toEqual([1, 2, 2]);
+    expect(requests[2].messages.at(-1).content.at(-1)).toMatchObject({ type: "tool_result", tool_use_id: "b", cache_control: { type: "ephemeral" } });
+    expect(requests[2].messages.at(-3).content.at(-1).cache_control).toBeUndefined();
+  });
+
   it("várias iterações e troca de modelo", async () => {
     replies = [toolUse("a", "buscar_cardapio", { termo: "x" }), toolUse("b", "buscar_cardapio", { termo: "y" }), text("ok")];
     const result = await provider().chatWithTools({ ...base, model: "claude-sonnet-5-5", messages: [{ role: "user", content: "oi" }], tools: [buscar] });

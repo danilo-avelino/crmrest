@@ -34,6 +34,7 @@ import { useConversationCounts } from "@/hooks/use-conversation-counts";
 import { useNow } from "@/hooks/use-now";
 import { ApiError } from "@/lib/api";
 import { ago, count } from "@/lib/format";
+import { useSoundMuted } from "@/lib/sound-mute";
 import { cn } from "@/lib/utils";
 
 /**
@@ -43,14 +44,15 @@ import { cn } from "@/lib/utils";
 function useInboundBeep(conversationId: string, data: ConversationMessages | undefined) {
   const counts = useConversationCounts();
   const calling = counts.data?.awaitingAgent ?? 0;
+  const muted = useSoundMuted();
   const lastInbound = data?.messages.findLast((message) => message.direction === "INBOUND")?.id;
   const seen = useRef<{ conversationId: string; id: string | undefined } | null>(null);
   useEffect(() => {
     if (!data) return;
     const before = seen.current;
     seen.current = { conversationId, id: lastInbound };
-    if (before?.conversationId === conversationId && lastInbound && lastInbound !== before.id && calling === 0) beep();
-  }, [data, conversationId, lastInbound, calling]);
+    if (before?.conversationId === conversationId && lastInbound && lastInbound !== before.id && calling === 0 && !muted) beep();
+  }, [data, conversationId, lastInbound, calling, muted]);
 }
 
 /** Conversa aberta + painel do cliente (colunas centrais e direita do board Inbox). */
@@ -439,8 +441,8 @@ export function ConversationHeader({
               O cliente está sem resposta
             </DialogTitle>
             <DialogDescription>
-              A última mensagem de {conversation.contact.name ?? "quem escreve nesta conversa"} ainda não foi respondida. Resolver mesmo
-              assim conta como má conduta e avisa o gestor do restaurante.
+              A última mensagem de {conversation.contact.name ?? "quem escreve nesta conversa"} ainda não foi respondida. Se ela pedia
+              uma resposta, resolver assim conta como má conduta na avaliação do atendimento e avisa o gestor do restaurante.
             </DialogDescription>
           </div>
           <div className="flex justify-end gap-2 px-5 py-3">

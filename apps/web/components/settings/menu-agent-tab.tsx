@@ -251,6 +251,12 @@ function Simulator({ tenantId, data }: { tenantId: string; data: AgentSettingsRe
             <div key={index} className="self-center rounded-lg bg-warning-lt px-2.5 py-1.5 text-center text-xs text-warning-ink">
               {line.text}
             </div>
+          ) : line.kind === "photo" ? (
+            <div key={index} className="max-w-[80%] self-end overflow-hidden rounded-[12px_12px_2px_12px] bg-ink text-paper">
+              {/* eslint-disable-next-line @next/next/no-img-element -- foto do cardápio no storage, como o cliente a recebe */}
+              <img src={line.url} alt="" className="block max-h-48 w-full object-cover" />
+              <div className="px-2.5 py-[7px] whitespace-pre-line">{line.text.replace(/\*/g, "")}</div>
+            </div>
           ) : (
             <div
               key={index}

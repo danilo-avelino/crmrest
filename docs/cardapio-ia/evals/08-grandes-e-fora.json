@@ -28,11 +28,15 @@
     },
     {
       "id": "pedido-grande-combos",
-      "titulo": "Dois combos família com guaraná",
+      "titulo": "Dois combos família com guaraná: pergunta o sabor obrigatório da pizza e depois adiciona",
       "tema": "pedido-grande",
       "turnos": [
         {
           "cliente": "quero 2 combos família, os dois com guaraná",
+          "espera": { "respostaContem": ["sabor|pizza"] }
+        },
+        {
+          "cliente": "calabresa nos dois",
           "espera": { "carrinho": { "itens": [{ "nome": "combo", "quantidade": 2 }], "exatamente": true } }
         }
       ]

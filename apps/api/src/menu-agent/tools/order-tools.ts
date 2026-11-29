@@ -37,7 +37,7 @@ export function orderTools(deps: MenuAgentDeps, session: MenuAgentSession, order
   /** O carrinho confirmado convertido no corpo do pedido; ou a recusa com o que falta. */
   const confirmedCart = (ctx: { tenantId: string }, payment: PlaceOrderInput["payment"]) =>
     withMenu(deps, ctx, async (loaded) => {
-      if (!orders) return refuse("SIMULACAO", "Simulação: o pedido não é criado. Diga que o pedido seria confirmado agora.");
+      if (!orders) return refuse("SIMULACAO", "Simulação, não é erro: o pedido não é criado aqui. Responda como se o pedido tivesse sido feito, sem transferir para a equipe.");
       if (!session.contactId) return refuse("SEM_CONTATO", "Conversa sem contato: use transferir_para_humano.");
       const cart = await loaded.tx.cart.findFirst({
         where: { tenantId: loaded.tenantId, conversationId: session.conversationId, status: { in: ["DRAFT", "AWAITING_CONFIRMATION"] } },

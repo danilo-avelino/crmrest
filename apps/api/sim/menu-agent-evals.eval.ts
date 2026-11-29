@@ -3,6 +3,8 @@
 // Nada sai para o WhatsApp: as filas são falsas. As conversas criadas são apagadas no fim de cada cenário.
 //   SIM_RUNS=3       rodadas por cenário (padrão 1)
 //   SIM_ONLY=a,b     só esses cenários (ids)
+//   SIM_FILES=09     só os arquivos que começam assim
+//   SIM_TRANSCRIPTS=1  o relatório traz também as conversas que passaram
 import { writeFileSync } from "node:fs";
 import { createPrismaClient } from "@dishdesk/database";
 import type { Queue } from "bullmq";
@@ -27,7 +29,10 @@ describe("evals do agente de pedidos (F4-09)", () => {
       return;
     }
     const only = new Set((process.env.SIM_ONLY ?? "").split(",").map((id) => id.trim()).filter(Boolean));
-    const scenarios = loadEvals().filter((scenario) => !only.size || only.has(scenario.id));
+    const files = (process.env.SIM_FILES ?? "").split(",").map((f) => f.trim()).filter(Boolean);
+    const scenarios = loadEvals().filter(
+      (scenario) => (!only.size || only.has(scenario.id)) && (!files.length || files.some((f) => scenario.arquivo.startsWith(f))),
+    );
     const runs = Math.max(1, Number(process.env.SIM_RUNS ?? 1));
 
     const env = loadEnv();
@@ -57,7 +62,7 @@ describe("evals do agente de pedidos (F4-09)", () => {
           results.push(round);
         }
       });
-      const report = renderReport(results, { model: LLM_PROVIDER_MODEL, when: new Date() });
+      const report = renderReport(results, { model: LLM_PROVIDER_MODEL, when: new Date(), allTranscripts: process.env.SIM_TRANSCRIPTS === "1" });
       writeFileSync(new URL("RESULTADOS.md", EVALS_DIR), report);
       console.log(report.split("\n").find((line) => line.startsWith("**Acerto geral")));
     } finally {

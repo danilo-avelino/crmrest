@@ -35,6 +35,24 @@ export function setIfoodWidgetChoice(choice: Exclude<IfoodWidgetChoice, "ask">):
 
 let fallback: IfoodWidgetChoice | null = null;
 
+const DEVICE_KEY = "dd_device_id";
+let deviceFallback: string | null = null;
+
+/** Identifica este navegador na presença do widget (quais computadores estão com ele ligado). */
+export function ifoodWidgetDeviceId(): string {
+  try {
+    let id = localStorage.getItem(DEVICE_KEY);
+    if (!id) {
+      id = crypto.randomUUID();
+      localStorage.setItem(DEVICE_KEY, id);
+    }
+    return id;
+  } catch {
+    deviceFallback ??= crypto.randomUUID();
+    return deviceFallback;
+  }
+}
+
 export function useIfoodWidgetChoice(): IfoodWidgetChoice {
   return useSyncExternalStore(
     (watcher) => {

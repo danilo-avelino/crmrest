@@ -38,11 +38,11 @@ let quietNote: Notification | null = null;
 
 const plural = (count: number, verb: string) => (count === 1 ? `1 conversa ${verb} um atendente` : `${count} conversas ${verb} um atendente`);
 
-function show(title: string, body: string, tag: string, urgent: boolean, onOpen: () => void): Notification | null {
+function show(title: string, body: string, tag: string, urgent: boolean, silent: boolean, onOpen: () => void): Notification | null {
   if (readPermission() !== "granted") return null;
   try {
     // `renotify` faz o Windows tocar o som de novo ao trocar a notificação de mesma tag (fora dos tipos do TS).
-    const options: NotificationOptions & { renotify: boolean } = { body, tag, icon: "/icon.svg", requireInteraction: urgent, renotify: true };
+    const options: NotificationOptions & { renotify: boolean } = { body, tag, icon: "/icon.svg", requireInteraction: urgent, renotify: true, silent };
     const note = new Notification(title, options);
     note.onclick = () => {
       window.focus();
@@ -58,9 +58,15 @@ function show(title: string, body: string, tag: string, urgent: boolean, onOpen:
 /**
  * Notificação do sistema para os chamados. Com a aba aberta pelo Chrome sem ninguém clicar nela, o navegador não
  * deixa a página tocar som; a notificação do Windows toca o próprio. Notifica quando aumentam os chamados e, com o som
- * da página bloqueado, repete o urgente a cada 2 minutos. `counts` é null enquanto os números não chegaram.
+ * da página bloqueado, repete o urgente a cada 2 minutos. `counts` é null enquanto os números não chegaram. Com o
+ * som silenciado (`muted`), a notificação aparece sem tocar.
  */
-export function useCallNotifications(counts: { calling: number; quiet: number } | null, blocked: boolean, urgentSince: string | null = null) {
+export function useCallNotifications(
+  counts: { calling: number; quiet: number } | null,
+  blocked: boolean,
+  urgentSince: string | null = null,
+  muted = false,
+) {
   const router = useRouter();
   const calling = counts?.calling ?? 0;
   const quiet = counts?.quiet ?? 0;
@@ -71,8 +77,8 @@ export function useCallNotifications(counts: { calling: number; quiet: number } 
     const before = last;
     last = { calling, quiet };
     const open = () => router.push("/inbox");
-    if (calling > before.calling) callingNote = show("Chamando atendente", plural(calling, "chamando"), "dd-calling", true, open) ?? callingNote;
-    if (quiet > before.quiet) quietNote = show("Aguardando atendente", plural(quiet, "aguardando"), "dd-quiet", false, open) ?? quietNote;
+    if (calling > before.calling) callingNote = show("Chamando atendente", plural(calling, "chamando"), "dd-calling", true, muted, open) ?? callingNote;
+    if (quiet > before.quiet) quietNote = show("Aguardando atendente", plural(quiet, "aguardando"), "dd-quiet", false, muted, open) ?? quietNote;
     if (calling === 0) {
       callingNote?.close();
       callingNote = null;
@@ -81,7 +87,7 @@ export function useCallNotifications(counts: { calling: number; quiet: number } 
       quietNote?.close();
       quietNote = null;
     }
-  }, [loaded, calling, quiet, router]);
+  }, [loaded, calling, quiet, router, muted]);
 
   // Chamado parado: nas rodadas pares de 10 minutos sem resposta, a notificação volta (as ímpares são o bipe).
   useEffect(() => {
@@ -91,16 +97,16 @@ export function useCallNotifications(counts: { calling: number; quiet: number } 
       const round = reminderRound(urgentSince);
       if (round <= handled.round) return;
       handled = { since: urgentSince, round };
-      if (round % 2 === 0) callingNote = show("Chamando atendente", plural(calling, "chamando"), "dd-calling", true, () => router.push("/inbox")) ?? callingNote;
+      if (round % 2 === 0) callingNote = show("Chamando atendente", plural(calling, "chamando"), "dd-calling", true, muted, () => router.push("/inbox")) ?? callingNote;
     }, 10_000);
     return () => clearInterval(timer);
-  }, [calling, urgentSince, router]);
+  }, [calling, urgentSince, router, muted]);
 
   useEffect(() => {
     if (!blocked || calling === 0) return;
     const timer = setInterval(() => {
-      callingNote = show("Chamando atendente", plural(calling, "chamando"), "dd-calling", true, () => router.push("/inbox")) ?? callingNote;
+      callingNote = show("Chamando atendente", plural(calling, "chamando"), "dd-calling", true, muted, () => router.push("/inbox")) ?? callingNote;
     }, REPEAT_MS);
     return () => clearInterval(timer);
-  }, [blocked, calling, router]);
+  }, [blocked, calling, router, muted]);
 }

@@ -13,6 +13,7 @@ import { isDemoTenant } from "../demo/demo.js";
 import { JobProcessor } from "../queues/job-processor.js";
 import { type AutomationJob, type OutboundJob, QUEUES } from "../queues/queues.module.js";
 import { RealtimeEmitter } from "../realtime/realtime.emitter.js";
+import { StorageService } from "../storage/storage.service.js";
 
 /** Uma mensagem espera as anteriores da mesma conversa só por este tempo: uma pendente esquecida não trava a conversa. */
 const ORDER_WAIT_MS = 60_000;
@@ -31,6 +32,7 @@ export class OutboundProcessor extends JobProcessor {
     private readonly realtime: RealtimeEmitter,
     @InjectQueue(QUEUES.automations) private readonly automations: Queue<AutomationJob>,
     private readonly review: AiReviewService,
+    private readonly storage: StorageService,
   ) {
     super();
   }
@@ -113,7 +115,7 @@ export class OutboundProcessor extends JobProcessor {
       let sent: { externalMessageId: string };
       if (content.template && connector.sendTemplate) sent = await connector.sendTemplate(target, content.template);
       else if (content.media?.forwardOf) sent = await this.sendForwarded(scope, connector, target, message.type, content);
-      else if (content.media?.url && message.type === "IMAGE") sent = await this.sendPixImage(connector, target, content);
+      else if (content.media?.url && message.type === "IMAGE") sent = await this.sendImage(tenantId, connector, target, content);
       else if (content.choices && connector.capabilities?.interactive && connector.sendInteractive && interactiveLayout({ body: content.choices.question, options: content.choices.options })) {
         sent = await connector.sendInteractive(target, { body: content.choices.question, options: content.choices.options });
       } else if (content.text) sent = await connector.send(target, { type: "TEXT", text: content.text });
@@ -145,13 +147,23 @@ export class OutboundProcessor extends JobProcessor {
   }
 
   /**
-   * QR Code do Pix (F6-04): a imagem que a Pagar.me hospeda, com a legenda. Canal sem envio de arquivo, URL fora da
-   * Pagar.me ou download que falha: vai só a legenda (o código copia e cola sai na mensagem seguinte de qualquer jeito).
+   * Imagem por URL com legenda: a foto de um item do cardápio (mostrar_item), lida no nosso storage e só do próprio
+   * restaurante, ou o QR Code do Pix (F6-04), que a Pagar.me hospeda. Canal sem envio de arquivo, URL de outro lugar ou
+   * falha: vai só a legenda (no Pix, o código copia e cola sai na mensagem seguinte de qualquer jeito).
    */
-  private async sendPixImage(connector: ChannelConnector, target: SendTarget, content: MessageContent): Promise<{ externalMessageId: string }> {
+  private async sendImage(tenantId: string, connector: ChannelConnector, target: SendTarget, content: MessageContent): Promise<{ externalMessageId: string }> {
     const url = content.media!.url!;
     const caption = content.text ?? "";
-    if (connector.sendMedia && isPixImageUrl(url)) {
+    const key = this.storage.keyFromPublicUrl(url);
+    if (connector.sendMedia && key) {
+      try {
+        const bytes = await this.storage.get(tenantId, key);
+        const mimeType = MIME_BY_EXT[key.split(".").pop()!.toLowerCase()] ?? content.media!.mimeType;
+        return await connector.sendMedia(target, { kind: "IMAGE", mimeType, base64: Buffer.from(bytes).toString("base64"), caption, fileName: key.split("/").pop() });
+      } catch (error) {
+        this.logger.warn(`Foto do item não enviada: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    } else if (connector.sendMedia && isPixImageUrl(url)) {
       try {
         const response = await fetch(url, { signal: AbortSignal.timeout(10_000), redirect: "error" });
         const bytes = response.ok ? Buffer.from(await response.arrayBuffer()) : null;
@@ -205,3 +217,4 @@ export function isPixImageUrl(url: string): boolean {
   }
 }
 const PIX_IMAGE_MAX_BYTES = 1024 * 1024;
+const MIME_BY_EXT: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp" };

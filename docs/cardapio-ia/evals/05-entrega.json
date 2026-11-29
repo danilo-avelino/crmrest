@@ -10,7 +10,7 @@
           "cliente": "uma margherita grande pra entregar na Rua Tuiuti, 1000, Tatuapé",
           "espera": {
             "algumaFerramenta": ["definir_dados_entrega", "calcular_entrega"],
-            "respostaContem": ["n[aã]o (entregamos|atendemos|chega|fazemos|consigo)|fora da (área|area|regi[aã]o)", "retir"]
+            "respostaContem": ["n[aã]o (conseguimos |consigo )?(entregar|entregamos|atendemos|chega|fazemos)|fora da (área|area|regi[aã]o)", "retir"]
           }
         }
       ]

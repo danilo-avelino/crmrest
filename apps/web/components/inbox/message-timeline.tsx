@@ -58,6 +58,7 @@ const AUTOMATION_LABEL: Record<NonNullable<MessageContent["automation"]>, string
   menu_cart_recovery: "Automação · recuperação de carrinho",
   menu_recovery_offer: "Automação · presente de recuperação",
   menu_pix: "Automação · Pix do pedido",
+  menu_item_photo: "IA · Foto do item",
   menu_audio_failed: "Automação · áudio não entendido",
 };
 

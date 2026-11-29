@@ -92,10 +92,10 @@ export function ConversationList({
   });
 
   // O alarme vale para todos os restaurantes do usuário, mesmo com a lista filtrada por um deles.
-  const { calling, quiet, alarm } = useCallSignals();
+  const { calling, quiet, alarm, muted } = useCallSignals();
 
   const items = conversations.data?.pages.flatMap((page) => page.items) ?? [];
-  useUnreadSignals(items, calling + quiet);
+  useUnreadSignals(items, calling + quiet, muted);
   useEffect(() => {
     listedRef.current = items.map((conversation) => conversation.id);
   });
@@ -142,6 +142,7 @@ export function ConversationList({
           <span className="flex-1">
             {calling === 1 ? "1 conversa chamando um atendente" : `${calling} conversas chamando um atendente`}
             {alarm.blocked && <span className="block text-[10.5px] font-normal opacity-90">Clique na página para ativar o som.</span>}
+            {muted && <span className="block text-[10.5px] font-normal opacity-90">Som silenciado por você.</span>}
           </span>
           <span className="font-medium underline underline-offset-2">Abrir</span>
         </button>
@@ -152,6 +153,7 @@ export function ConversationList({
           <span className="flex-1">
             {quiet === 1 ? "1 conversa aguardando um atendente" : `${quiet} conversas aguardando um atendente`}
             {alarm.blocked && <span className="block text-[10.5px] font-normal opacity-90">Clique na página para ativar o som.</span>}
+            {muted && <span className="block text-[10.5px] font-normal opacity-90">Som silenciado por você.</span>}
           </span>
         </div>
       )}
@@ -441,15 +443,15 @@ export function useDebounced<T>(value: T, delayMs: number): T {
 }
 
 /** Nova mensagem: número de não lidas no título da aba e um aviso sonoro curto (o alarme de chamado tem o próprio som). */
-function useUnreadSignals(items: ConversationListItem[], calling: number) {
+function useUnreadSignals(items: ConversationListItem[], calling: number, muted: boolean) {
   const total = items.reduce((sum, conversation) => sum + conversation.unreadCount, 0);
   const previous = useRef<number | null>(null);
   useEffect(() => {
     const title = total > 0 ? `(${total}) Dish Desk` : "Dish Desk";
     document.title = calling > 0 ? `🔔 Chamando atendente · ${title}` : title;
-    if (previous.current !== null && total > previous.current && calling === 0) beep();
+    if (previous.current !== null && total > previous.current && calling === 0 && !muted) beep();
     previous.current = total;
-  }, [total, calling]);
+  }, [total, calling, muted]);
 }
 
 let lastBeep = 0;

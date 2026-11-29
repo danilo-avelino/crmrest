@@ -206,7 +206,8 @@ describe("agente de pedidos: opções no WhatsApp da API oficial e por QR Code (
       .map((m) => m.content as Content)
       .filter((c) => c.aiReply)
       .at(-1)!;
-  const lastUser = () => anthropicCalls[0].messages.at(-1).content as string;
+  /** O texto da última mensagem do cliente (antes dos DADOS, que vão no fim como mensagem de sistema). */
+  const lastUser = () => anthropicCalls[0].messages.at(-2).content[0].text as string;
 
   it("API oficial: botões no WhatsApp, o texto numerado na Inbox e as opções guardadas na conversa", async () => {
     script = offer();

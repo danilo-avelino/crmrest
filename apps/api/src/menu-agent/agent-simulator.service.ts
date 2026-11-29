@@ -73,6 +73,8 @@ export type SimulationResult = {
   toolCalls: { name: string; input: unknown; output: unknown; isError: boolean }[];
   cart: SimulationCart | null;
   salesOffers: string[];
+  /** Fotos dos itens que o agente mostrou (mostrar_item), com a legenda que o cliente receberia. */
+  photos: { url: string; caption: string }[];
 };
 
 /**
@@ -169,8 +171,17 @@ export class AgentSimulatorService implements OnModuleDestroy {
     const toolCalls = outcome.kind === "reply" ? outcome.toolCalls.map(({ name, input, output, isError }) => ({ name, input, output, isError })) : [];
     const result: SimulationResult =
       outcome.kind === "reply"
-        ? { reply: outcome.text || automationMessagesOf(tenant.settings).menuAgentHandoff, stopped: null, handoff: outcome.handoff, events: outcome.events, toolCalls, cart, salesOffers }
-        : { reply: null, stopped: outcome.why, handoff: null, events: outcome.events, toolCalls, cart, salesOffers };
+        ? {
+            reply: outcome.text || automationMessagesOf(tenant.settings).menuAgentHandoff,
+            stopped: null,
+            handoff: outcome.handoff,
+            events: outcome.events,
+            toolCalls,
+            cart,
+            salesOffers,
+            photos: outcome.text && !outcome.handoff ? outcome.photos.map(({ url, caption }) => ({ url, caption })) : [],
+          }
+        : { reply: null, stopped: outcome.why, handoff: null, events: outcome.events, toolCalls, cart, salesOffers, photos: [] };
     throw new Rollback(result);
   }
 

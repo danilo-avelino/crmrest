@@ -15,7 +15,7 @@ const NOTICE_CLASS = "flex items-center gap-2 rounded-[7px] px-3.5 py-2 text-xs 
  */
 export function InboxWatcher() {
   useInboxRealtime();
-  const { counts, calling, quiet, alarm } = useCallSignals();
+  const { counts, calling, quiet, alarm, muted } = useCallSignals();
   const unread = counts.data?.unread ?? 0;
 
   // Não lidas de quando a página abriu (ou o aviso foi fechado): o aviso só aparece para o que chegou depois.
@@ -28,9 +28,9 @@ export function InboxWatcher() {
     if (!counts.data) return;
     const title = unread > 0 ? `(${unread}) Dish Desk` : "Dish Desk";
     document.title = calling > 0 ? `🔔 Chamando atendente · ${title}` : title;
-    if (previous.current !== null && unread > previous.current && calling + quiet === 0) beep();
+    if (previous.current !== null && unread > previous.current && calling + quiet === 0 && !muted) beep();
     previous.current = unread;
-  }, [counts.data, unread, calling, quiet]);
+  }, [counts.data, unread, calling, quiet, muted]);
 
   if (calling <= 0 && quiet <= 0 && !fresh) return null;
   return (
@@ -41,6 +41,7 @@ export function InboxWatcher() {
           {calling === 1 ? "1 conversa chamando um atendente" : `${calling} conversas chamando um atendente`}
           <span className="font-normal underline">Abrir Inbox</span>
           {alarm.blocked && <span className="font-normal opacity-90">· clique para ativar o som</span>}
+          {muted && <span className="font-normal opacity-90">· som silenciado</span>}
         </Link>
       )}
       {quiet > 0 && (
@@ -49,6 +50,7 @@ export function InboxWatcher() {
           {quiet === 1 ? "1 conversa aguardando um atendente" : `${quiet} conversas aguardando um atendente`}
           <span className="font-normal underline">Abrir Inbox</span>
           {alarm.blocked && <span className="font-normal opacity-90">· clique para ativar o som</span>}
+          {muted && <span className="font-normal opacity-90">· som silenciado</span>}
         </Link>
       )}
       {fresh && calling + quiet === 0 && (

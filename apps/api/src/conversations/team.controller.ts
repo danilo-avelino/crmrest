@@ -1,10 +1,19 @@
-import { type ChannelHealthDto, ConversationListQuery, type IfoodWidgetDto, type MemberDto, type QuickReplyDto } from "@dishdesk/shared";
-import { Controller, Get, Inject, Query } from "@nestjs/common";
+import {
+  type ChannelHealthDto,
+  ConversationListQuery,
+  type IfoodWidgetDeviceDto,
+  type IfoodWidgetDto,
+  IfoodWidgetPresence,
+  type MemberDto,
+  type QuickReplyDto,
+} from "@dishdesk/shared";
+import { Body, Controller, Get, HttpCode, Inject, Post, Query } from "@nestjs/common";
 import { CurrentAuth, type RequestAuth } from "../auth/auth.decorators.js";
 import { ZodPipe } from "../common/zod.pipe.js";
 import { ENV, type Env } from "../config/env.js";
 import { DatabaseService } from "../core/database.service.js";
 import { withoutDemo } from "../demo/demo.js";
+import { PresenceService } from "../realtime/presence.service.js";
 import { scopeFor } from "./conversations.service.js";
 import { ifoodWidgetScope } from "./ifood-widget-scope.js";
 
@@ -14,6 +23,7 @@ export class TeamController {
   constructor(
     private readonly db: DatabaseService,
     @Inject(ENV) private readonly env: Env,
+    private readonly presence: PresenceService,
   ) {}
 
   @Get("members")
@@ -81,5 +91,21 @@ export class TeamController {
       chat: this.env.IFOOD_CHAT_BRIDGE,
       extensionUrl: this.env.IFOOD_EXTENSION_URL ?? null,
     };
+  }
+
+  /** O painel com o widget do iFood ligado renova a presença deste computador, com o nome de quem está logado. */
+  @Post("ifood-widget/presence")
+  @HttpCode(204)
+  async ifoodWidgetPresence(@Body(new ZodPipe(IfoodWidgetPresence)) body: IfoodWidgetPresence, @CurrentAuth() auth: RequestAuth): Promise<void> {
+    const scope = await ifoodWidgetScope(this.db, auth);
+    const user = await this.db.withTenants(scope, (tx) => tx.user.findUnique({ where: { id: auth.userId }, select: { name: true } }));
+    await this.presence.widgetSeen(body.deviceId, user?.name ?? "Sem nome", scope.tenantIds);
+  }
+
+  /** Computadores em que o widget do iFood está em uso agora, nos restaurantes do usuário. */
+  @Get("ifood-widget/devices")
+  async ifoodWidgetDevices(@CurrentAuth() auth: RequestAuth): Promise<IfoodWidgetDeviceDto[]> {
+    const scope = await ifoodWidgetScope(this.db, auth);
+    return this.presence.widgetDevices(scope.tenantIds);
   }
 }

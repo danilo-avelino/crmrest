@@ -76,6 +76,8 @@ export const Scenario = z.strictObject({
   tema: z.enum(TEMAS),
   /** Hora simulada do primeiro turno (ISO); cada turno seguinte soma 1 minuto. */
   quando: z.iso.datetime({ offset: true }).optional(),
+  /** "distancia": a loja entrega por raio (RADIUS_DELIVERY), como a Vila Brasa; padrão: por bairro. */
+  loja: z.enum(["bairro", "distancia"]).optional(),
   nomeCliente: z.string().optional(),
   enderecoSalvo: z
     .strictObject({ rotulo: z.string(), rua: z.string(), numero: z.string(), bairro: z.string(), cidade: z.string(), estado: z.string().length(2) })
@@ -120,6 +122,10 @@ export const EVAL_SETTINGS = {
   },
 };
 
+/** Entrega por raio a partir da Rua Harmonia, 500: até 4 km R$ 7,00, até 8 km R$ 10,00. */
+export const RADIUS_DELIVERY = { mode: "BY_RADIUS", radii: [{ maxKm: 4, feeCents: 700 }, { maxKm: 8, feeCents: 1000 }] };
+const RADIUS_ADDRESS = { ...EVAL_SETTINGS.menuStore.address, lat: -23.5568, lng: -46.6923 };
+
 /** Roda `fn` com a loja das evals no restaurante e devolve as configurações de antes no fim. */
 export async function withEvalStore<T>(admin: PrismaClient, tenantId: string, fn: () => Promise<T>): Promise<T> {
   const { settings } = await admin.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { settings: true } });
@@ -156,7 +162,7 @@ export type EvalEnv = {
   recorder: RecordingProvider;
 };
 
-export type TranscriptTurn = { cliente: string; agente: string; ferramentas: string[]; transferiu: boolean };
+export type TranscriptTurn = { cliente: string; agente: string; ferramentas: string[]; transferiu: boolean; parou?: string };
 export type ScenarioResult = { id: string; tema: string; titulo: string; passed: boolean; failures: string[]; transcript: TranscriptTurn[]; tokens: number };
 
 type CartView = {
@@ -235,8 +241,17 @@ export async function runScenario(scenario: Scenario, env: EvalEnv): Promise<Sce
   const conversation = await admin.conversation.create({
     data: { tenantId, contactId: contact.id, channelId: env.channelId, status: "OPEN", automationState: { ai: "on" } },
   });
-  const viewCart = menuAgentTools({ db: env.db }, { conversationId: conversation.id, contactId: contact.id }).find((tool) => tool.name === "ver_carrinho")!;
+  if (scenario.loja === "distancia") {
+    const { settings } = await admin.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { settings: true } });
+    const menuStore = { ...EVAL_SETTINGS.menuStore, address: RADIUS_ADDRESS, delivery: RADIUS_DELIVERY };
+    await admin.tenant.update({ where: { id: tenantId }, data: { settings: { ...(settings as object), menuStore } }, select: { id: true } });
+  }
   const start = new Date(scenario.quando ?? DEFAULT_WHEN).getTime();
+  // O carrinho é conferido na hora simulada do turno: com a hora real, itens fora do horário do cardápio somem dele.
+  let clock = new Date(start);
+  const viewCart = menuAgentTools({ db: env.db, now: () => clock }, { conversationId: conversation.id, contactId: contact.id }).find(
+    (tool) => tool.name === "ver_carrinho",
+  )!;
   const failures: string[] = [];
   const transcript: TranscriptTurn[] = [];
   const tokensBefore = env.recorder.tokens;
@@ -253,7 +268,8 @@ export async function runScenario(scenario: Scenario, env: EvalEnv): Promise<Sce
         select: { createdAt: true },
       });
       env.recorder.calls = [];
-      await env.agent.reply(tenantId, conversation.id, new Date(start + index * 60_000));
+      clock = new Date(start + index * 60_000);
+      await env.agent.reply(tenantId, conversation.id, clock);
       const tools = env.recorder.calls.map((call) => call.name);
       const replies = await admin.message.findMany({
         where: { conversationId: conversation.id, direction: "OUTBOUND", createdAt: { gte: inbound.createdAt } },
@@ -263,8 +279,14 @@ export async function runScenario(scenario: Scenario, env: EvalEnv): Promise<Sce
       const reply = replies.map((m) => (m.content as { text?: string }).text ?? "").join("\n");
       const after = await admin.conversation.findUniqueOrThrow({ where: { id: conversation.id }, select: { automationState: true } });
       const transferred = (after.automationState as { ai?: string }).ai !== "on";
+      // Quando o agente para sozinho (sem transferir_para_humano), o motivo fica num evento do sistema.
+      const stops = await admin.message.findMany({
+        where: { conversationId: conversation.id, direction: "INTERNAL", createdAt: { gte: inbound.createdAt } },
+        select: { content: true },
+      });
+      const stopped = stops.map((m) => m.content as { event?: string; text?: string }).find((c) => c.event === "ai_fallback")?.text;
       const cart = (await viewCart.handler({}, { tenantId })) as CartView;
-      transcript.push({ cliente: turn.cliente, agente: reply, ferramentas: tools, transferiu: transferred });
+      transcript.push({ cliente: turn.cliente, agente: reply, ferramentas: tools, transferiu: transferred, ...(stopped ? { parou: stopped } : {}) });
       if (turn.espera) for (const failure of checkTurn(turn.espera, { reply, tools, cart, transferred })) failures.push(`${label}: ${failure}`);
       // O próximo INBOUND precisa vir depois da resposta (o agente só responde quando a última mensagem é do cliente).
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -275,6 +297,10 @@ export async function runScenario(scenario: Scenario, env: EvalEnv): Promise<Sce
     await admin.cart.deleteMany({ where: { conversationId: conversation.id } });
     await admin.conversation.delete({ where: { id: conversation.id } });
     await admin.contact.delete({ where: { id: contact.id } });
+    if (scenario.loja === "distancia") {
+      const { settings } = await admin.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { settings: true } });
+      await admin.tenant.update({ where: { id: tenantId }, data: { settings: { ...(settings as object), menuStore: EVAL_SETTINGS.menuStore } }, select: { id: true } });
+    }
   }
   return {
     id: scenario.id,
@@ -288,7 +314,7 @@ export async function runScenario(scenario: Scenario, env: EvalEnv): Promise<Sce
 }
 
 /** O relatório em Markdown: a % de acerto por cenário e, para cada falha, o motivo e a conversa. */
-export function renderReport(results: ScenarioResult[][], meta: { model: string; when: Date }): string {
+export function renderReport(results: ScenarioResult[][], meta: { model: string; when: Date; allTranscripts?: boolean }): string {
   const runs = results.length;
   const byId = new Map<string, ScenarioResult[]>();
   for (const run of results) for (const result of run) byId.set(result.id, [...(byId.get(result.id) ?? []), result]);
@@ -312,12 +338,14 @@ export function renderReport(results: ScenarioResult[][], meta: { model: string;
   ];
   const failed = all.filter((r) => !r.passed);
   if (failed.length) lines.push("", "## Falhas");
-  for (const result of failed) {
+  const shown = meta.allTranscripts ? [...failed, ...all.filter((r) => r.passed)] : failed;
+  for (const [index, result] of shown.entries()) {
+    if (meta.allTranscripts && index === failed.length) lines.push("", "## Conversas que passaram");
     lines.push("", `### ${result.id}: ${result.titulo}`, "", ...result.failures.map((f) => `- ${f}`), "");
     for (const turn of result.transcript) {
       lines.push(`> **Cliente:** ${turn.cliente.replace(/\n/g, " ")}`);
       lines.push(`> **Agente:** ${turn.agente.replace(/\n/g, " ") || "(sem resposta)"}`);
-      lines.push(`> _ferramentas: ${turn.ferramentas.join(", ") || "nenhuma"}${turn.transferiu ? "; passou para a equipe" : ""}_`);
+      lines.push(`> _ferramentas: ${turn.ferramentas.join(", ") || "nenhuma"}${turn.transferiu ? "; passou para a equipe" : ""}${turn.parou ? ` (${turn.parou})` : ""}_`);
       lines.push(">");
     }
     if (lines.at(-1) === ">") lines.pop();

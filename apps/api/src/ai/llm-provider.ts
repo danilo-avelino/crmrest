@@ -24,8 +24,14 @@ export type LlmChatMessage = { role: "user" | "assistant"; content: string };
 export type LlmToolCall = { name: string; input: unknown; output: unknown; isError: boolean };
 
 export type ChatWithToolsParams = {
+  /** Instruções fixas: ficam no cache entre as mensagens da conversa. */
   system: string;
   messages: LlmChatMessage[];
+  /**
+   * O que muda a cada chamada (hora, carrinho, uma correção): vai depois do histórico como mensagem de sistema, para o
+   * system e o histórico continuarem no cache.
+   */
+  context?: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tools: LlmTool<any>[];
   tenantId: string;
@@ -104,7 +110,15 @@ export class AnthropicLlmProvider implements LlmProvider {
     });
     const choice = params.toolChoice ?? "auto";
     const toolChoice: Anthropic.ToolChoice = typeof choice === "string" ? { type: choice } : { type: "tool", name: choice.name };
-    const messages: Anthropic.MessageParam[] = params.messages.map((message) => ({ role: message.role, content: message.content }));
+    // Cache em quatro pontos: ferramentas, system, o fim do histórico (vale para a próxima mensagem do cliente) e o fim
+    // da última volta do loop (vale para a volta seguinte, que reenvia tudo com os resultados das ferramentas).
+    const messages: Anthropic.MessageParam[] = params.messages.map((message, index) =>
+      index === params.messages.length - 1
+        ? { role: message.role, content: [{ type: "text", text: message.content, cache_control: { type: "ephemeral" } }] }
+        : { role: message.role, content: message.content },
+    );
+    if (params.context) messages.push({ role: "system", content: params.context });
+    let loopMark: Anthropic.ToolResultBlockParam | null = null;
     const toolCalls: LlmToolCall[] = [];
     let text = "";
     let stopReason: string | null = null;
@@ -144,6 +158,9 @@ export class AnthropicLlmProvider implements LlmProvider {
           ...(call.isError && { is_error: true }),
         });
       }
+      if (loopMark) delete loopMark.cache_control;
+      loopMark = results.at(-1)!;
+      loopMark.cache_control = { type: "ephemeral" };
       messages.push({ role: "user", content: results });
     }
     return { outcome: "limit", text, toolCalls, model, stopReason, usage };

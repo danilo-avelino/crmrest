@@ -1,6 +1,6 @@
 "use client";
 
-import type { IfoodWidgetDto } from "@dishdesk/shared";
+import type { IfoodWidgetDeviceDto, IfoodWidgetDto } from "@dishdesk/shared";
 import { useQuery } from "@tanstack/react-query";
 import Script from "next/script";
 import { useEffect, useId, useRef, useState } from "react";
@@ -8,7 +8,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ifoodChatDisconnected, useIfoodChat, useIfoodChatState } from "@/hooks/use-ifood-chat";
-import { setIfoodWidgetChoice, useIfoodWidgetChoice } from "@/lib/ifood-widget-choice";
+import { ifoodWidgetDeviceId, setIfoodWidgetChoice, useIfoodWidgetChoice } from "@/lib/ifood-widget-choice";
 
 /** API JavaScript oficial do widget (https://developer.ifood.com.br → Soluções → Widget). */
 type IfoodWidgetApi = {
@@ -25,6 +25,20 @@ declare global {
 }
 
 export const IFOOD_WIDGET_KEY = ["ifood-widget"] as const;
+/** Renovação da presença do widget; a API considera o computador fora depois de 2 minutos sem ela. */
+const PRESENCE_MS = 30_000;
+
+/** Computadores em que o widget do iFood está ligado agora, fora este. */
+export function useIfoodWidgetDevices(enabled: boolean) {
+  const { request } = useAuth();
+  return useQuery({
+    queryKey: ["ifood-widget-devices"],
+    queryFn: () => request<IfoodWidgetDeviceDto[]>("/ifood-widget/devices"),
+    select: (devices) => devices.filter((device) => device.deviceId !== ifoodWidgetDeviceId()),
+    enabled,
+    refetchInterval: PRESENCE_MS,
+  });
+}
 
 /** Widget do iFood do usuário: as lojas e se o chat dele vai para a Inbox (trava IFOOD_CHAT_BRIDGE da API). */
 export function useIfoodWidget() {
@@ -43,7 +57,7 @@ export function useIfoodWidget() {
  * mensagens ficam no widget, fora do histórico do Dish Desk, a não ser com a trava do chat ligada (useIfoodChat).
  */
 export function IfoodWidget() {
-  const { session } = useAuth();
+  const { session, request } = useAuth();
   const config = useIfoodWidget();
   // Só carrega no computador que disse "Sim": no que não atende, o pedido de autorização do iFood não atrapalha.
   const choice = useIfoodWidgetChoice();
@@ -73,6 +87,21 @@ export function IfoodWidget() {
     });
   }, [loaded, key, data]);
   const chat = useIfoodChat(shown && data?.chat === true);
+
+  // Avisa a API que este computador usa o widget: os outros mostram na Inbox onde ele está ligado.
+  const latestRequest = useRef(request);
+  useEffect(() => {
+    latestRequest.current = request;
+  }, [request]);
+  const using = Boolean(key) && choice === "on";
+  useEffect(() => {
+    if (!using) return;
+    const beat = () =>
+      void latestRequest.current("/ifood-widget/presence", { method: "POST", body: { deviceId: ifoodWidgetDeviceId() } }).catch(() => undefined);
+    beat();
+    const timer = setInterval(beat, PRESENCE_MS);
+    return () => clearInterval(timer);
+  }, [using]);
   const { status, revealed } = useIfoodChatState();
   // Desconectado, o convite do iFood cobre a tela inteira: fica escondido e o painel segue funcionando, com o aviso
   // "Reconectar" na Inbox. Só aparece quando a loja pede (revealed) para clicar nele.

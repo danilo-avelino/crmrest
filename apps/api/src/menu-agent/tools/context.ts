@@ -1,13 +1,15 @@
 import type { TenantScope, TenantTx } from "@dishdesk/database";
 import { z } from "zod";
 import type { LlmTool, LlmToolContext } from "../../ai/llm-provider.js";
+import type { Geocoder } from "../../menu/geocode.js";
 import { effectivePrice, loadMenuCategories, loadMenuItems, pricingCatalogOf } from "../../menu/menu-catalog.js";
 import { formatCents, type PricingCatalog } from "../../menu/pricing.js";
 
 /** Só o que as ferramentas usam do DatabaseService (o teste passa o `withTenants` do pacote). */
 export type TenantDb = { withTenants<T>(scope: TenantScope, fn: (tx: TenantTx) => Promise<T>): Promise<T> };
 
-export type MenuAgentDeps = { db: TenantDb; now?: () => Date };
+/** `geocode`: CEP e rua em coordenadas (o teste passa um falso; sem ele, BrasilAPI + Nominatim). */
+export type MenuAgentDeps = { db: TenantDb; now?: () => Date; geocode?: Geocoder };
 
 /** A conversa em que o agente atende, fixada pelo sistema ao montar as ferramentas (nunca vem do modelo). */
 export type MenuAgentSession = { conversationId: string; contactId: string | null };

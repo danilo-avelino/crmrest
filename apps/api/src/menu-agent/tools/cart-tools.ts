@@ -4,7 +4,7 @@ import { z } from "zod";
 import { feeRangeOf, quoteDelivery, scheduleSlots } from "../../menu/delivery.js";
 import { type LineSelection, type PricedLine, type PricingError, priceLine } from "../../menu/pricing.js";
 import { type Catalog, defineTool, Id, loadCatalog, type Loaded, type MenuAgentDeps, type MenuAgentSession, money, refuse, withMenu } from "./context.js";
-import { formatQuote, Location, quoteHint } from "./read-tools.js";
+import { formatQuote, locateAddress, Location, quoteHint } from "./read-tools.js";
 
 /**
  * Ferramentas do carrinho do agente de pedidos (F4-02). Um carrinho aberto (DRAFT ou AWAITING_CONFIRMATION) por
@@ -349,8 +349,9 @@ export function cartTools(deps: MenuAgentDeps, session: MenuAgentSession) {
     description:
       "Define entrega ou retirada: endereço digitado, a localização do WhatsApp (lat/lng) ou um endereço salvo, e o agendamento opcional. Fora da área é recusado.",
     inputSchema: DeliveryInput,
-    handler: (input, ctx) =>
-      withCart(ctx, true, async (loaded, catalog, cart) => {
+    handler: async (input, ctx) => {
+      const geo = input.modo === "entrega" && !input.localizacao ? await locateAddress(deps, ctx.tenantId, input.endereco) : null;
+      return withCart(ctx, true, async (loaded, catalog, cart) => {
         const store = menuStoreOf(loaded.settings);
         const byDistrict = store.delivery.mode === "BY_DISTRICT";
         const data: CartDelivery = { mode: input.modo === "retirada" ? "PICKUP" : "DELIVERY" };
@@ -383,6 +384,11 @@ export function cartTools(deps: MenuAgentDeps, session: MenuAgentSession) {
               if (value?.trim()) data[key] = value.trim();
           }
           if (input.localizacao) Object.assign(data, input.localizacao);
+          else if (geo) {
+            // O CEP completa rua, bairro e cidade que o cliente não disse; o ponto no mapa vale para a taxa.
+            for (const [key, value] of [["street", geo.street], ["district", geo.district], ["city", geo.city]] as const) if (value && !data[key]) data[key] = value;
+            if (geo.at) Object.assign(data, geo.at);
+          }
         }
         const computed = computeCart(loaded, catalog, cart);
         const quote = quoteDelivery(store, {
@@ -393,6 +399,8 @@ export function cartTools(deps: MenuAgentDeps, session: MenuAgentSession) {
         if (!quote.ok) return refuse(quote.code, quoteHint(quote.code, byDistrict));
         if (data.mode === "DELIVERY" && !data.street && data.lat == null)
           return refuse("ADDRESS_REQUIRED", "Falta a rua e o número (ou a localização do WhatsApp) para o entregador.");
+        if (data.mode === "DELIVERY" && geo?.at && !input.localizacao && !data.number)
+          return refuse("ADDRESS_REQUIRED", "Falta o número do imóvel para o entregador: pergunte só o número.");
         if (input.agendarPara) {
           const wanted = Date.parse(input.agendarPara);
           const slot = scheduleSlots(store, businessHoursOf(loaded.settings), loaded.now).find((s) => s.start.getTime() === wanted);
@@ -403,7 +411,8 @@ export function cartTools(deps: MenuAgentDeps, session: MenuAgentSession) {
         }
         await loaded.tx.cart.update({ where: { id: cart!.id }, data: { deliveryAddress: data }, select: { id: true } });
         return afterChange(loaded, catalog, cart!.id);
-      }),
+      });
+    },
   });
 
   const resumir_pedido = defineTool({

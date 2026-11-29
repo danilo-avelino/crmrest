@@ -1,3 +1,4 @@
+import type { IfoodWidgetDeviceDto } from "@dishdesk/shared";
 import { Inject, Injectable, type OnModuleDestroy } from "@nestjs/common";
 import { Redis } from "ioredis";
 import { ENV, type Env } from "../config/env.js";
@@ -7,6 +8,7 @@ export const PRESENCE_TTL_MS = 2 * 60_000;
 export const PRESENCE_REFRESH_MS = 30_000;
 
 const key = (tenantId: string) => `presence:tenant:${tenantId}`;
+const widgetKey = (tenantId: string) => `ifood-widget:tenant:${tenantId}`;
 const WAITING_KEY = "ai:waiting-tenants";
 
 /**
@@ -38,6 +40,27 @@ export class PresenceService implements OnModuleDestroy {
   async online(tenantId: string, now = Date.now()): Promise<boolean> {
     await this.redis.zremrangebyscore(key(tenantId), "-inf", now - PRESENCE_TTL_MS);
     return (await this.redis.zcard(key(tenantId))) > 0;
+  }
+
+  // Computadores com o widget do iFood ligado, por restaurante: deviceId → quem está logado e a última renovação.
+
+  async widgetSeen(deviceId: string, userName: string, tenantIds: string[], now = Date.now()): Promise<void> {
+    const pipeline = this.redis.pipeline();
+    const value = JSON.stringify({ userName, at: now });
+    for (const tenantId of tenantIds) pipeline.hset(widgetKey(tenantId), deviceId, value).pexpire(widgetKey(tenantId), PRESENCE_TTL_MS);
+    await pipeline.exec();
+  }
+
+  /** Computadores que renovaram a presença do widget nos últimos PRESENCE_TTL_MS, um por deviceId. */
+  async widgetDevices(tenantIds: string[], now = Date.now()): Promise<IfoodWidgetDeviceDto[]> {
+    const devices = new Map<string, IfoodWidgetDeviceDto>();
+    for (const tenantId of tenantIds) {
+      for (const [deviceId, raw] of Object.entries(await this.redis.hgetall(widgetKey(tenantId)))) {
+        const { userName, at } = JSON.parse(raw) as { userName: string; at: number };
+        if (at > now - PRESENCE_TTL_MS) devices.set(deviceId, { deviceId, userName, seenAt: new Date(at).toISOString() });
+      }
+    }
+    return [...devices.values()].sort((a, b) => a.userName.localeCompare(b.userName));
   }
 
   // Restaurantes com conversa esperando um atendente: a varredura do AiForwardService passa por eles.

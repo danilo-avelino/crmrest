@@ -26,7 +26,7 @@ import {
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
-import { useIfoodWidget } from "@/components/ifood-widget";
+import { useIfoodWidget, useIfoodWidgetDevices } from "@/components/ifood-widget";
 import { ChannelDot, StatusBadge } from "@/components/common/bits";
 import { useDebounced } from "@/components/inbox/conversation-list";
 import { type DayRange, DayRangePicker } from "@/components/inbox/day-range-picker";
@@ -379,17 +379,34 @@ const CHAT_TEXT: Record<IfoodChatStatus, string> = {
   connected: "As conversas do iFood chegam à Inbox por este computador.",
 };
 
-/** Widget do iFood recusado neste computador ("Não" na pergunta do Dish Desk): religa por aqui. */
+/**
+ * Widget do iFood recusado neste computador ("Não" na pergunta do Dish Desk): religa por aqui. Mostra também os outros
+ * computadores com o widget ligado agora, pelo nome de quem está logado neles (o navegador não lê o nome da máquina).
+ */
 function IfoodWidgetOffRow() {
+  const others = useIfoodWidgetDevices(true).data ?? [];
+  const names = [...new Set(others.map((device) => device.userName))];
+  const where = names.length === 0 ? null : names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} e ${names.at(-1)}`;
   return (
     <li className="flex items-center gap-3 rounded-2xl border border-rule-soft bg-surface px-4 py-3">
       <SystemIcon type="IFOOD" className="size-9 rounded-[9px] text-[12px]" />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="text-[13px] font-semibold">Widget do iFood</span>
-          <IntegrationBadge badge={{ label: "Desligado", className: "bg-surface-2 text-ink-3", dot: "bg-ink-3" }} />
+          <IntegrationBadge
+            badge={where ? { ...STATUS.CONNECTED, label: "Em outro computador" } : { label: "Desligado", className: "bg-surface-2 text-ink-3", dot: "bg-ink-3" }}
+          />
         </div>
-        <p className="mt-0.5 text-[11px] text-ink-3">Desligado neste computador: o chat e as notificações do iFood não aparecem aqui.</p>
+        <p className="mt-0.5 text-[11px] text-ink-3">
+          {where ? (
+            <>
+              {others.length === 1 ? "Em uso no computador de" : `Em uso em ${others.length} computadores:`} <span className="font-medium text-ink-2">{where}</span>. Neste está
+              desligado: o chat e as notificações do iFood não aparecem aqui.
+            </>
+          ) : (
+            "Desligado neste computador: o chat e as notificações do iFood não aparecem aqui."
+          )}
+        </p>
       </div>
       <Button variant="outline" size="sm" className="text-ink-2" onClick={() => setIfoodWidgetChoice("on")}>
         Usar aqui

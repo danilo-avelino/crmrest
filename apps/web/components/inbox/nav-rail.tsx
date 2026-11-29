@@ -19,6 +19,7 @@ import { useMenu } from "@/components/menu/use-menu";
 import { useRef, useState } from "react";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -29,6 +30,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { usePendingAction } from "@/hooks/use-pending-action";
+import { saveMuted, useSoundMuted } from "@/lib/sound-mute";
 import { readTheme, saveTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
@@ -59,6 +61,7 @@ export function NavRail({ onHome }: { onHome?: () => void }) {
   const [demoOpen, setDemoOpen] = useState(false);
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressed = useRef(false);
+  const muted = useSoundMuted();
   if (!session?.context) return null;
   const context = session.context;
   const demoTenant = context.mode === "tenant" && context.tenants.length === 1 ? (session.tenants.find((tenant) => tenant.id === context.tenants[0]!.id && tenant.demo) ?? null) : null;
@@ -216,6 +219,15 @@ export function NavRail({ onHome }: { onHome?: () => void }) {
               </DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
           </DropdownMenuGroup>
+          {/* Só administrador silencia, e só para ele (ver lib/sound-mute). Atendente sempre ouve os avisos. */}
+          {isAdmin && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuCheckboxItem checked={muted} onCheckedChange={(checked) => saveMuted(session.user.id, checked)}>
+                Silenciar sons do Dish Desk
+              </DropdownMenuCheckboxItem>
+            </>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={() => signOut()}>Sair</DropdownMenuItem>
         </DropdownMenuContent>

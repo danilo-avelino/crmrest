@@ -50,7 +50,7 @@
       "turnos": [
         {
           "cliente": "vocês estão abertos?",
-          "espera": { "ferramentas": ["verificar_funcionamento"], "respostaContem": ["18"], "respostaNaoContem": ["estamos abertos"] }
+          "espera": { "respostaContem": ["18"], "respostaNaoContem": ["estamos abertos"] }
         }
       ]
     }

@@ -1,0 +1,103 @@
+{
+  "descricao": "Entrega por distância (loja = \"distancia\"), como na Vila Brasa: raio a partir da Rua Harmonia, 500 (Vila Madalena), até 4 km R$ 7,00 e até 8 km R$ 10,00. O CEP e a rua viram ponto no mapa (BrasilAPI + Nominatim de verdade). O agente pede a localização ou o CEP numa pergunta só, nunca o bairro.",
+  "cenarios": [
+    {
+      "id": "distancia-rua-e-numero",
+      "titulo": "Conversa do print: \"Entra na Rua Haddock Lobo 1141?\" cota direto, sem pedir bairro",
+      "tema": "entrega",
+      "loja": "distancia",
+      "turnos": [
+        {
+          "cliente": "Entra na Rua haddock lobo 1141?",
+          "espera": { "ferramentas": ["calcular_entrega"], "respostaContem": ["7,00"], "respostaNaoContem": ["bairro"] }
+        }
+      ]
+    },
+    {
+      "id": "distancia-pergunta-taxa-sem-endereco",
+      "titulo": "Pergunta a taxa sem endereço: pede localização ou CEP numa pergunta só",
+      "tema": "entrega",
+      "loja": "distancia",
+      "turnos": [
+        {
+          "cliente": "quanto fica a entrega?",
+          "espera": { "respostaContem": ["localiza", "CEP"], "respostaNaoContem": ["bairro", "n[uú]mero (do|da) (im[oó]vel|casa|resid)"] }
+        }
+      ]
+    },
+    {
+      "id": "distancia-so-bairro",
+      "titulo": "Diz só o bairro: pede localização ou CEP, não fica pedindo mais dados aos poucos",
+      "tema": "entrega",
+      "loja": "distancia",
+      "turnos": [
+        {
+          "cliente": "vocês entregam em Pinheiros? quanto é?",
+          "espera": { "respostaContem": ["localiza", "CEP"] }
+        }
+      ]
+    },
+    {
+      "id": "distancia-cep-pedido-completo",
+      "titulo": "Pedido completo: pede o CEP, depois o número, e define a entrega",
+      "tema": "entrega",
+      "loja": "distancia",
+      "turnos": [
+        { "cliente": "quero uma calabresa grande pra entrega" },
+        {
+          "cliente": "só isso",
+          "espera": { "respostaContem": ["CEP"], "respostaNaoContem": ["bairro", "n[uú]mero (do|da) (im[oó]vel|casa|resid)"] }
+        },
+        {
+          "cliente": "01414-001",
+          "espera": { "respostaContem": ["n[uú]mero"], "respostaNaoContem": ["bairro"] }
+        },
+        {
+          "cliente": "1141",
+          "espera": { "ferramentas": ["definir_dados_entrega"], "carrinho": { "entrega": "entrega" }, "respostaContem": ["7,00"] }
+        }
+      ]
+    },
+    {
+      "id": "distancia-cep-sem-numero",
+      "titulo": "Manda só o CEP: cota a taxa e pede o número da casa",
+      "tema": "entrega",
+      "loja": "distancia",
+      "turnos": [
+        { "cliente": "uma margherita grande, entrega" },
+        {
+          "cliente": "é só isso. meu cep é 01414001",
+          "espera": { "algumaFerramenta": ["calcular_entrega", "definir_dados_entrega"], "respostaContem": ["n[uú]mero"], "respostaNaoContem": ["bairro"] }
+        }
+      ]
+    },
+    {
+      "id": "distancia-localizacao",
+      "titulo": "Manda a localização do WhatsApp: define a entrega sem pedir bairro nem CEP",
+      "tema": "entrega",
+      "loja": "distancia",
+      "turnos": [
+        { "cliente": "uma calabresa grande pra entregar, é só isso" },
+        {
+          "cliente": "[localização enviada: lat -23.5616, lng -46.6654]",
+          "espera": { "ferramentas": ["definir_dados_entrega"], "carrinho": { "entrega": "entrega" }, "respostaNaoContem": ["bairro", "CEP"] }
+        }
+      ]
+    },
+    {
+      "id": "distancia-fora-do-raio",
+      "titulo": "Endereço no Tatuapé (fora dos 8 km): diz que não entrega e oferece retirada",
+      "tema": "fora-da-area",
+      "loja": "distancia",
+      "turnos": [
+        {
+          "cliente": "entrega na Rua Tuiuti, 1000, Tatuapé?",
+          "espera": {
+            "ferramentas": ["calcular_entrega"],
+            "respostaContem": ["n[aã]o (conseguimos |consigo )?(entregar|entregamos|atendemos|chega|fazemos)|fora d[ao] (área|area|regi[aã]o|raio)", "retir"]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -49,6 +49,7 @@ export type MessageContent = {
     | "menu_cart_recovery"
     | "menu_recovery_offer"
     | "menu_pix"
+    | "menu_item_photo"
     | "menu_audio_failed";
   /** Evento do sistema mostrado na conversa. */
   event?:
@@ -392,6 +393,12 @@ export type ChannelHealthDto = {
  * `extensionUrl`: página da extensão na Chrome Web Store, para o botão "Instalar" (null enquanto ela não for publicada).
  */
 export type IfoodWidgetDto = { widgetId: string | null; merchantIds: string[]; chat: boolean; extensionUrl: string | null };
+
+/** Computador com o widget do iFood ligado: o painel renova a presença enquanto o widget está em uso nele. */
+export const IfoodWidgetPresence = z.object({ deviceId: z.string().uuid() });
+export type IfoodWidgetPresence = z.infer<typeof IfoodWidgetPresence>;
+/** Computador em que o widget está em uso, identificado por quem está logado nele (o navegador não lê o nome da máquina). */
+export type IfoodWidgetDeviceDto = { deviceId: string; userName: string; seenAt: string };
 
 /** Conversa de um pedido como o widget do iFood mostra: o painel lê pela extensão e manda inteira, a cada mudança. */
 export const IfoodChatSync = z.object({

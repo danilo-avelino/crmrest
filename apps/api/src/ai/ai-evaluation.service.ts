@@ -1,11 +1,15 @@
 import { AUTO_TAG_RULES, type ContactSubject, type MessageContent, type ServiceFault, type ServiceIssue, type TeamReason, withoutAi } from "@dishdesk/shared";
 import type { Message } from "@dishdesk/database";
 import { InjectQueue } from "@nestjs/bullmq";
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { Queue } from "bullmq";
+import { firstName } from "../automations/automation.js";
+import { ENV, type Env } from "../config/env.js";
 import { refreshContactTags } from "../contacts/contact-tags.service.js";
+import { clientText, unansweredMessage } from "../conversations/unanswered.js";
 import { DatabaseService } from "../core/database.service.js";
-import { JevClient, type JevQuestion } from "../defense/jev.client.js";
+import { type JevAnswer, JevClient, type JevQuestion } from "../defense/jev.client.js";
+import { AdminNotificationsService } from "../notifications/admin-notifications.service.js";
 import { type AiJob, QUEUES } from "../queues/queues.module.js";
 import { RealtimeEmitter } from "../realtime/realtime.emitter.js";
 import { transcript } from "./prompts.js";
@@ -37,6 +41,31 @@ const SCORE_LEVELS = [
 /** O que conta como solicitação do cliente atendida (a pergunta de "não resolvido" e a nota usam o mesmo critério). */
 const REQUEST_RULES =
   'Solicitação é uma pergunta, um pedido, uma reclamação ou um recado do cliente. Cumprimento ("bom dia"), agradecimento, confirmação ("ok", "sim") e mensagem sem pedido não são solicitação. Conta como atendida quando o restaurante respondeu ou tomou uma providência: informar a situação do pedido, confirmar um recado ("ok", "certo", "avisamos"), pedir um dado para verificar ou dizer o que vai fazer. Resposta curta e direta é normal em restaurante e conta como atendimento. O problema da cozinha ou da entrega (atraso, item errado) não deixa a solicitação sem atendimento se o restaurante respondeu e encaminhou.';
+
+/** Mensagens do cliente que o Jev pode apontar como a que ficou sem resposta (as mais recentes). */
+const PENDING_CHOICES = 10;
+
+/**
+ * Para o alerta de má conduta: qual mensagem do cliente ficou sem resposta. As opções são as últimas mensagens dele
+ * (`m1`, `m2`...) e `nenhuma`; `texts` guarda o texto de cada opção.
+ */
+function pendingQuestion(messages: Message[]): { question: JevQuestion; texts: Record<string, string> } {
+  const texts: Record<string, string> = {};
+  messages
+    .filter((message) => message.direction === "INBOUND")
+    .slice(-PENDING_CHOICES)
+    .forEach((message, index) => {
+      texts[`m${index + 1}`] = clientText(message.type, message.content as MessageContent).slice(0, 300);
+    });
+  return {
+    question: {
+      type: "choice",
+      instructions: `Qual mensagem do cliente ficou sem resposta e sem providência do restaurante? ${REQUEST_RULES} Se mais de uma ficou sem resposta, escolha a mais recente.`,
+      criteria: { ...texts, nenhuma: "Nenhuma: todas as solicitações do cliente foram atendidas." },
+    },
+    texts,
+  };
+}
 
 /** A posição na escala (0 até o último nível) em porcentagem, de 1 a 100. */
 export function scorePercent(position: number): number {
@@ -110,29 +139,44 @@ export async function scheduleEvaluation(queue: Queue<AiJob>, tenantId: string, 
   await queue.add("evaluate", { tenantId, conversationId }, { delay });
 }
 
+/** O atendimento que vai para o Jev. `evaluate` falso: a equipe não respondeu, e o Jev só confere a má conduta. */
+type Attendance = { messages: Message[]; userId: string | null; byPhone: boolean; resolvedBy: string | null; evaluate: boolean };
+
 /**
  * Avaliação automática (E29): quando a conversa é resolvida e a equipe respondeu ao cliente, o Jev (modelo de decisão,
  * sem texto) lê o atendimento e registra se o problema foi resolvido, se o cliente ficou satisfeito, uma nota, o motivo
  * de precisar da equipe, o assunto, o que deu errado, de quem foi a falha e a chance de perder o cliente. Quem sai mal
  * do atendimento ganha a tag "Em recuperação" na hora (a regra fica em refreshContactTags). Sem resposta da equipe, não há chamada de IA: o atendimento só fica registrado. Roda na fila ai,
  * fora do caminho do atendimento.
+ *
+ * Má conduta (28/11/2026): se uma pessoa apertou "Resolver" e o Jev diz que uma solicitação do cliente ficou sem
+ * resposta (a mesma pergunta da nota), a conversa ganha o alerta em nome dela e o gestor é avisado. O cliente não
+ * precisa ter a última palavra respondida: um "boa noite" no fim não é solicitação. Sem resposta da equipe, o Jev só é
+ * chamado quando a última mensagem do cliente ficou sem resposta nenhuma (nem da IA).
  */
 @Injectable()
 export class AiEvaluationService {
+  private readonly logger = new Logger(AiEvaluationService.name);
+
   constructor(
     private readonly db: DatabaseService,
     private readonly realtime: RealtimeEmitter,
     private readonly jev: JevClient,
+    private readonly adminNotifications: AdminNotificationsService,
     @InjectQueue(QUEUES.ai) private readonly ai: Queue<AiJob>,
+    @Inject(ENV) private readonly env: Env,
   ) {}
 
   async evaluate(tenantId: string, conversationId: string, now = new Date()): Promise<void> {
     const scope = { tenantIds: [tenantId] };
-    const attendance = await this.db.withTenants(scope, async (tx): Promise<{ messages: Message[]; userId: string | null; byPhone: boolean } | { wait: number } | null> => {
+    const attendance = await this.db.withTenants(scope, async (tx): Promise<Attendance | { wait: number } | null> => {
       if (!this.jev.enabled) return null;
       const module = await tx.tenantModule.findUnique({ where: { tenantId_module: { tenantId, module: "AI" } }, select: { id: true } });
       if (!module) return null;
-      const conversation = await tx.conversation.findUnique({ where: { id: conversationId }, select: { status: true, contact: { select: { tags: true } } } });
+      const conversation = await tx.conversation.findUnique({
+        where: { id: conversationId },
+        select: { id: true, contactId: true, teamOnly: true, status: true, channel: { select: { type: true } }, contact: { select: { tags: true } } },
+      });
       if (conversation?.status !== "RESOLVED") return null; // reaberta: será avaliada quando for resolvida de novo
       if (withoutAi(conversation.contact.tags)) return null; // entregador e funcionário: sem avaliação
       // O atendimento é o que veio depois do último já encerrado na conversa: avaliado ou registrado como só da IA.
@@ -151,6 +195,22 @@ export class AiEvaluationService {
       // Conversa com mensagem há menos de EVALUATION_DELAY_MS (o cliente voltou a escrever): espera mais.
       const wait = messages.at(-1)!.createdAt.getTime() + EVALUATION_DELAY_MS - now.getTime();
       if (wait > 0) return { wait };
+      // Quem apertou "Resolver" neste atendimento (o evento guarda a pessoa desde 28/11/2026). A resolução automática, por
+      // inatividade, não tem pessoa: não é má conduta.
+      const resolvedBy =
+        (
+          await tx.message.findFirst({
+            where: {
+              conversationId,
+              type: "SYSTEM",
+              sentByUserId: { not: null },
+              createdAt: { gte: messages[0]!.createdAt },
+              content: { path: ["event"], equals: "resolved" },
+            },
+            orderBy: { createdAt: "desc" },
+            select: { sentByUserId: true },
+          })
+        )?.sentByUserId ?? null;
       const userId = messages.findLast((message) => message.direction === "OUTBOUND" && message.sentByUserId)?.sentByUserId ?? null;
       // Resposta pelo celular da loja (Evolution) também é da equipe, mesmo sem usuário no sistema.
       const byPhone = !userId && messages.some((message) => message.direction === "OUTBOUND" && !!(message.content as MessageContent).fromPhone);
@@ -162,21 +222,30 @@ export class AiEvaluationService {
           select: { id: true },
         }));
         await tx.aiOnlyAttendance.create({ data: { tenantId, conversationId, handedOff } });
+        // Alguém resolveu com a última mensagem do cliente sem resposta nenhuma: o Jev confere se ela pedia resposta.
+        if (resolvedBy && (await unansweredMessage(tx, conversation, this.env)) !== null) {
+          return { messages, userId: null, byPhone: false, resolvedBy, evaluate: false };
+        }
         return null;
       }
-      return { messages, userId, byPhone };
+      return { messages, userId, byPhone, resolvedBy, evaluate: true };
     });
     if (!attendance) return;
     if ("wait" in attendance) return scheduleEvaluation(this.ai, tenantId, conversationId, attendance.wait);
 
     // Uma falha do Jev lança: o BullMQ tenta de novo, sem afetar a conversa. A conversa é de um cliente do restaurante:
     // só vai a provedores que não guardam os dados para treino.
-    const { answers, model } = await this.jev.decide(
-      tenantId,
-      { como_ler: READING_GUIDE, conversa: transcript(attendance.messages, { withTime: true }) },
-      EVALUATION_QUESTIONS,
-      { privateData: true },
-    );
+    const state = { como_ler: READING_GUIDE, conversa: transcript(attendance.messages, { withTime: true }) };
+    const options = { privateData: true };
+    if (!attendance.evaluate) {
+      const { answers } = await this.jev.decide(tenantId, state, { unmet: EVALUATION_QUESTIONS.unmet, pending: pendingQuestion(attendance.messages).question }, options);
+      await this.misconduct(tenantId, conversationId, attendance, answers.unmet, answers.pending);
+      return;
+    }
+    const pending = attendance.resolvedBy ? pendingQuestion(attendance.messages) : null;
+    const { answers, model } = pending
+      ? await this.jev.decide(tenantId, state, { ...EVALUATION_QUESTIONS, pending: pending.question }, options)
+      : await this.jev.decide(tenantId, state, EVALUATION_QUESTIONS, options);
     const { unmet, satisfaction, score, teamReason, subject, issue, fault, churnRisk } = answers;
     if (unmet.type !== "noul" || score.type !== "score") throw new Error("O Jev recusou avaliar o atendimento.");
     // Recusa na reação ou no motivo: sem reação e outro motivo, em vez de perder a avaliação.
@@ -199,6 +268,47 @@ export class AiEvaluationService {
     await this.db.withTenants(scope, async (tx) => {
       await tx.conversationEvaluation.create({ data: { tenantId, conversationId, userId: attendance.userId, byPhone: attendance.byPhone, ...data, model } });
       if (atRisk) await refreshContactTags(tx); // a tag Em recuperação entra na hora
+    });
+    await this.misconduct(tenantId, conversationId, attendance, unmet, (answers as Partial<Record<string, JevAnswer>>).pending);
+    this.realtime.inboxChanged(tenantId, conversationId);
+  }
+
+  /**
+   * Uma pessoa resolveu e o Jev diz que uma solicitação do cliente ficou sem resposta: o alerta de má conduta entra na
+   * conversa, em nome de quem resolveu, com a mensagem que o Jev apontou (ou a última do cliente), e vai para as
+   * Avaliações e para o WhatsApp do gestor.
+   */
+  private async misconduct(tenantId: string, conversationId: string, attendance: Attendance, unmet: JevAnswer, pending: JevAnswer | undefined): Promise<void> {
+    const { resolvedBy, messages } = attendance;
+    if (!resolvedBy || unmet.type !== "noul" || unmet.noul < 0.5) return;
+    const { texts } = pendingQuestion(messages);
+    const original = (pending?.type === "choice" ? texts[pending.choice] : undefined) ?? Object.values(texts).at(-1) ?? "[mensagem]";
+    const alertId = await this.db.withTenants({ tenantIds: [tenantId] }, async (tx) => {
+      const conversation = await tx.conversation.findUniqueOrThrow({ where: { id: conversationId }, select: { channelId: true } });
+      const user = await tx.user.findUnique({ where: { id: resolvedBy }, select: { name: true } });
+      const name = firstName(user?.name ?? null);
+      const alert = await tx.message.create({
+        data: {
+          tenantId,
+          conversationId,
+          channelId: conversation.channelId,
+          direction: "INTERNAL",
+          type: "SYSTEM",
+          sentByUserId: resolvedBy,
+          content: {
+            event: "resolved_unanswered",
+            text: `Má conduta: ${name ? `${name} resolveu` : "a equipe resolveu"} a conversa sem responder ao cliente`,
+            misconduct: "Resolveu a conversa sem responder ao cliente",
+            original,
+          } satisfies MessageContent,
+        },
+        select: { id: true },
+      });
+      return alert.id;
+    });
+    // O aviso pelo WhatsApp do administrador não desfaz o alerta da conversa: uma falha fica só no log.
+    await this.adminNotifications.misconduct(tenantId, alertId).catch((error: unknown) => {
+      this.logger.warn(`Alerta de má conduta da conversa ${conversationId} não agendado: ${error instanceof Error ? error.message : String(error)}`);
     });
     this.realtime.inboxChanged(tenantId, conversationId);
   }

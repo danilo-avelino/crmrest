@@ -1,10 +1,14 @@
 import { randomInt } from "node:crypto";
 import { encrypt, parseEncryptionKey } from "@dishdesk/database";
+import { getQueueToken } from "@nestjs/bullmq";
 import type { INestApplication } from "@nestjs/common";
+import type { Queue } from "bullmq";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ConnectorsService } from "../src/connectors/connectors.service.js";
 import { EvolutionConnector } from "../src/connectors/evolution.connector.js";
+import { QUEUES } from "../src/queues/queues.module.js";
+import { StorageService } from "../src/storage/storage.service.js";
 import { accessTokenFor, admin, createAuthFixture, createTestApp, drainQueues, startMockGraph } from "./helpers.js";
 
 const WEBHOOK_TOKEN = "token-do-webhook-da-evolution";
@@ -369,6 +373,55 @@ describe("WhatsApp por QR Code (Evolution API)", () => {
         data: { tenantId: fx.b.id, conversationId: photo.conversationId, channelId, direction: "INTERNAL", type: "NOTE", content: { text: "nota" } },
       });
       await forward(note).expect(422); // nota interna não sai
+    } finally {
+      evolution.reply(defaultReply);
+    }
+  });
+
+  it("foto do item do cardápio: sai como arquivo, lida no storage do restaurante; a de outro restaurante vira só a legenda", async () => {
+    const customer = "5511922220009";
+    await webhook(textFrom(customer, "3EB0FOTOITEM", "quero uma pizza de frango")).expect(200);
+    await drainQueues(app);
+    const conversation = await admin.conversation.findFirstOrThrow({ where: { channelId, contact: { phone: `+${customer}` } } });
+    const storage = app.get(StorageService);
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+    const own = await storage.put(fx.b.id, "photo", bytes, "image/jpeg");
+    const other = await storage.put(fx.a.id, "photo", bytes, "image/jpeg");
+    const photo = (url: string) =>
+      admin.message.create({
+        data: {
+          tenantId: fx.b.id,
+          conversationId: conversation.id,
+          channelId,
+          direction: "OUTBOUND",
+          type: "IMAGE",
+          content: { text: "*Frango*\nG: R$ 50,00", automation: "menu_item_photo", media: { mimeType: "image/jpeg", url } },
+          status: "PENDING",
+        },
+      });
+    evolution.reply((req) => {
+      if (req.path === `/message/sendMedia/${instance}`) return { status: 201, body: { key: { id: "3EB0ITEM", fromMe: true } } };
+      return defaultReply(req);
+    });
+    try {
+      const sent = await photo(own.publicUrl!);
+      await app.get<Queue>(getQueueToken(QUEUES.outbound)).add("send", { tenantId: fx.b.id, messageId: sent.id });
+      await drainQueues(app);
+      expect(await admin.message.findUniqueOrThrow({ where: { id: sent.id } })).toMatchObject({ status: "SENT", externalMessageId: "3EB0ITEM" });
+      expect(evolution.requests.filter((r) => r.path === `/message/sendMedia/${instance}`).at(-1)!.body).toMatchObject({
+        number: customer,
+        mediatype: "image",
+        mimetype: "image/jpeg",
+        media: Buffer.from(bytes).toString("base64"),
+        caption: "*Frango*\nG: R$ 50,00",
+      });
+
+      // Chave de outro restaurante: o storage recusa, e vai só a legenda.
+      const foreign = await photo(other.publicUrl!);
+      await app.get<Queue>(getQueueToken(QUEUES.outbound)).add("send", { tenantId: fx.b.id, messageId: foreign.id });
+      await drainQueues(app);
+      expect(await admin.message.findUniqueOrThrow({ where: { id: foreign.id } })).toMatchObject({ status: "SENT" });
+      expect(evolution.requests.at(-1)).toMatchObject({ path: `/message/sendText/${instance}`, body: { number: customer, text: "*Frango*\nG: R$ 50,00" } });
     } finally {
       evolution.reply(defaultReply);
     }

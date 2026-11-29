@@ -250,7 +250,7 @@ describe("Configurações → Pedidos pela IA (F4-11)", () => {
       expect(calls).toHaveLength(3);
       expect(calls[0].system[0].text).toContain("atendente virtual Vila");
       expect(calls[0].system[0].text).toContain("Sem borda no broto.");
-      expect(calls[0].messages).toEqual([{ role: "user", content: "Quero uma calabresa grande" }]);
+      expect(calls[0].messages).toEqual([{ role: "user", content: [{ type: "text", text: "Quero uma calabresa grande", cache_control: { type: "ephemeral" } }] }, { role: "system", content: expect.stringContaining("DADOS") }]);
 
       expect(await rows(fx.b.id)).toEqual(before);
       expect(enqueued).not.toHaveBeenCalled();
@@ -278,9 +278,10 @@ describe("Configurações → Pedidos pela IA (F4-11)", () => {
           cart,
         })
         .expect(200);
-      expect(calls[0].system[0].text).toMatch(/Carrinho agora: \{"status":"DRAFT","itens":\[\{[^\]]*"nome":"Calabresa"/);
-      expect(calls[0].system[0].text).toContain("Você já cumprimentou o cliente");
-      expect(calls[0].messages.map((m: { role: string }) => m.role)).toEqual(["user", "assistant", "user"]);
+      const dados = calls[0].messages.find((m: { role: string }) => m.role === "system").content;
+      expect(dados).toMatch(/Carrinho agora: \{"status":"DRAFT","itens":\[\{[^\]]*"nome":"Calabresa"/);
+      expect(dados).toContain("Você já cumprimentou o cliente");
+      expect(calls[0].messages.map((m: { role: string }) => m.role)).toEqual(["user", "assistant", "user", "system"]);
       expect(res.body.cart.items[0]).toMatchObject({ itemId: ids.calabresa, quantity: 2 });
       expect(await rows(fx.b.id)).toEqual(before);
     });

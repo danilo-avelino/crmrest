@@ -21,9 +21,9 @@ const voiceFile = (waiting: number) => `/sons/aguardando-${waiting > 9 ? "muitas
 /**
  * Aviso de conversas esperando um atendente: um bipe quando chega uma nova e, enquanto houver alguma esperando,
  * uma voz a cada minuto dizendo quantas são. O navegador só libera o som depois de um clique na página; até lá,
- * `blocked` avisa a tela.
+ * `blocked` avisa a tela. `muted` desliga todo o som (ver `useSoundMuted`).
  */
-export function useAgentAlarm(waiting: number, urgentSince: string | null = null): { blocked: boolean } {
+export function useAgentAlarm(waiting: number, urgentSince: string | null = null, muted = false): { blocked: boolean } {
   const [blocked, setBlocked] = useState(false);
   const audioRef = useRef<AudioContext | null>(null);
   const waitingRef = useRef(waiting);
@@ -31,7 +31,8 @@ export function useAgentAlarm(waiting: number, urgentSince: string | null = null
   const handledRound = useRef({ since: urgentSince, round: reminderRound(urgentSince) });
   const previous = useRef(0);
   const pending = useRef(false);
-  const ringing = waiting > 0;
+  // Silenciado (administrador, só para ele): sem contexto de áudio, sem bipe nem voz; a lista e as faixas seguem avisando.
+  const ringing = waiting > 0 && !muted;
 
   useEffect(() => {
     if (!ringing) return;

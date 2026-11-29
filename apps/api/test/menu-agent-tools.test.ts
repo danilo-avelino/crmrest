@@ -1,7 +1,9 @@
 import { createPrismaClient, withTenants } from "@dishdesk/database";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { LlmToolContext } from "../src/ai/llm-provider.js";
+import type { Geocoder } from "../src/menu/geocode.js";
 import { menuAgentTools } from "../src/menu-agent/tools/index.js";
+import { menuDigest } from "../src/menu-agent/tools/menu-digest.js";
 import { admin, createAuthFixture } from "./helpers.js";
 
 // Ferramentas do agente de pedidos (F4-01, F4-02), chamadas como o LlmProvider chama: input validado pelo schema e
@@ -34,8 +36,15 @@ describe("Agente de pedidos: ferramentas de leitura e do carrinho (F4-01, F4-02)
     },
   };
 
+  /** CEP e mapa falsos: 01000-000 fica no Centro, a 1 km da loja; 01310-100 a uns 11 km. */
+  const geocode: Geocoder = async ({ cep }, opts) => {
+    const zip = cep?.replace(/\D/g, "");
+    if (zip === "01000000") return { at: opts?.coords === false ? null : { lat: -23.509, lng: -46.6 }, street: "Rua do CEP", district: "Centro", city: "São Paulo" };
+    if (zip === "01310100") return { at: opts?.coords === false ? null : { lat: -23.6, lng: -46.6 }, street: "Avenida Longe", district: "Bela Vista", city: "São Paulo" };
+    return null;
+  };
   const tools = () =>
-    menuAgentTools({ db: { withTenants: (scope, fn) => withTenants(db, scope, fn) }, now: () => now }, { conversationId, contactId });
+    menuAgentTools({ db: { withTenants: (scope, fn) => withTenants(db, scope, fn) }, now: () => now, geocode }, { conversationId, contactId });
   /** Como o LlmProvider: o schema limpa o input e o ctx traz o restaurante da conversa. */
   async function call(name: string, input: object = {}, ctx: LlmToolContext = { tenantId: fx.a.id }) {
     const tool = tools().find((t) => t.name === name)!;
@@ -109,6 +118,25 @@ describe("Agente de pedidos: ferramentas de leitura e do carrinho (F4-01, F4-02)
     expect((await call("buscar_cardapio", { termo: "sushi" })).itens).toEqual([]);
   });
 
+  it("buscar_cardapio com termo já traz tamanhos, preços e o que pede detalhar_item", async () => {
+    const [calabresa] = (await call("buscar_cardapio", { termo: "calabresa" })).itens;
+    expect(calabresa).toMatchObject({ itemId: ids.calabresa, temComplementos: true, meioAMeio: true });
+    expect(calabresa.tamanhos.map((s: { nome: string; preco: { centavos: number } }) => [s.nome, s.preco.centavos])).toEqual([
+      ["Broto", 3000],
+      ["Grande", 5000],
+    ]);
+    expect(calabresa.complementoObrigatorio).toBeUndefined();
+  });
+
+  it("menuDigest: o cardápio em linhas com os ids; nada de outro restaurante", async () => {
+    const digest = await menuDigest({ withTenants: (scope, fn) => withTenants(db, scope, fn) }, fx.a.id);
+    expect(digest).toContain("Pizzas:");
+    expect(digest).toContain(`- Calabresa [itemId ${ids.calabresa}]: Broto R$ 30,00`);
+    expect(digest).toContain(`Grande R$ 50,00 [tamanhoId ${ids.calabresaGrande}] (meio a meio)`);
+    expect(digest).toContain("- Refrigerante lata");
+    expect(digest).not.toContain(itemOfB);
+  });
+
   it("detalhar_item traz tamanhos, meio a meio e a nota do restaurante; item de outro restaurante não existe", async () => {
     const detail = await call("detalhar_item", { itemId: ids.calabresa });
     expect(detail.tamanhos.map((s: { nome: string }) => s.nome)).toEqual(["Broto", "Grande"]);
@@ -173,7 +201,9 @@ describe("Agente de pedidos: ferramentas de leitura e do carrinho (F4-01, F4-02)
     const added = await call("adicionar_ao_carrinho", { itemId: ids.calabresa, tamanhoId: ids.calabresaGrande, complementoIds: [ids.catupiry] });
     const line = added.carrinho.itens[0];
     expect(line).toMatchObject({ precoUnitario: { centavos: 6000 }, complementos: ["Catupiry (+R$ 10,00)"] });
-    expect(await call("calcular_entrega", { cep: "01000-000" })).toMatchObject({ ok: false, codigo: "ADDRESS_REQUIRED", dica: expect.stringContaining("bairro") });
+    // Por bairro, o CEP acha o bairro; CEP desconhecido pede o bairro.
+    expect(await call("calcular_entrega", { cep: "01000-000" })).toMatchObject({ ok: true, taxa: { centavos: 800 } });
+    expect(await call("calcular_entrega", { cep: "99999-999" })).toMatchObject({ ok: false, codigo: "ADDRESS_REQUIRED", dica: expect.stringContaining("bairro") });
     expect(await call("calcular_entrega", { endereco: { bairro: "Centro" } })).toMatchObject({ ok: true, taxa: { centavos: 800 }, faltaParaFreteGratis: { centavos: 9000 } });
     expect(await call("definir_dados_entrega", { modo: "entrega", endereco: { bairro: "Lapa", rua: "Rua X" } })).toMatchObject({ ok: false, codigo: "OUT_OF_AREA" });
     const set = await call("definir_dados_entrega", { modo: "entrega", endereco: { rua: "Rua das Flores", numero: "10", bairro: "centro" }, localizacao: { lat: -23.5, lng: -46.6 } });
@@ -181,6 +211,32 @@ describe("Agente de pedidos: ferramentas de leitura e do carrinho (F4-01, F4-02)
     const more = await call("alterar_item_carrinho", { cartItemId: line.cartItemId, quantidade: 3 });
     expect(more.carrinho).toMatchObject({ subtotal: { centavos: 18000 }, entrega: { taxa: { centavos: 0 }, freteGratis: true }, total: { centavos: 18000 } });
     expect((await cartOf()).deliveryAddress).toMatchObject({ mode: "DELIVERY", district: "centro", lat: -23.5, lng: -46.6 });
+  });
+
+  it("entrega por distância: o CEP vira ponto no mapa; sem o número, definir_dados_entrega pede", async () => {
+    const radius = {
+      ...settings,
+      menuStore: {
+        ...settings.menuStore,
+        address: { ...settings.menuStore.address, lat: -23.5, lng: -46.6 },
+        delivery: { mode: "BY_RADIUS", radii: [{ maxKm: 5, feeCents: 700 }] },
+        freeDeliveryFromCents: 100_000,
+      },
+    };
+    await admin.tenant.update({ where: { id: fx.a.id }, data: { settings: radius } });
+    const before = (await cartOf()).deliveryAddress;
+    try {
+      expect(await call("calcular_entrega", { cep: "01000-000" })).toMatchObject({ ok: true, taxa: { centavos: 700 } });
+      expect(await call("calcular_entrega", { cep: "01310-100" })).toMatchObject({ ok: false, codigo: "OUT_OF_AREA" });
+      const noCep = await call("calcular_entrega", { endereco: { bairro: "Centro" } });
+      expect(noCep).toMatchObject({ ok: false, codigo: "ADDRESS_REQUIRED", dica: expect.stringContaining("CEP") });
+      expect(await call("definir_dados_entrega", { modo: "entrega", endereco: { cep: "01000-000" } })).toMatchObject({ ok: false, dica: expect.stringContaining("número") });
+      expect((await call("definir_dados_entrega", { modo: "entrega", endereco: { cep: "01000-000", numero: "12" } })).ok).toBe(true);
+      expect((await cartOf()).deliveryAddress).toMatchObject({ street: "Rua do CEP", number: "12", district: "Centro", zip: "01000-000", lat: -23.509, lng: -46.6 });
+    } finally {
+      await admin.tenant.update({ where: { id: fx.a.id }, data: { settings } });
+      await admin.cart.updateMany({ where: { tenantId: fx.a.id, conversationId }, data: { deliveryAddress: before as object } });
+    }
   });
 
   it("resumir_pedido aguarda a confirmação; mudar o carrinho depois volta a DRAFT", async () => {
