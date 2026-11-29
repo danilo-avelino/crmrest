@@ -165,8 +165,8 @@ export function ConversationList({
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Buscar por nome, telefone ou CPF"
-            aria-label="Buscar conversa por nome, telefone ou CPF"
+            placeholder="Buscar por nome, telefone, CPF ou pedido"
+            aria-label="Buscar conversa por nome, telefone, CPF ou número do pedido"
             className="w-full bg-transparent text-[12px] outline-none placeholder:text-ink-3"
           />
         </label>

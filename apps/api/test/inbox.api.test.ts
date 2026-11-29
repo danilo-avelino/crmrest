@@ -153,6 +153,18 @@ describe("API da Inbox", () => {
     expect(await ids("123.456.789-09")).toEqual([mariaChat.id]);
   });
 
+  it("busca pelo número do pedido: a conversa do pedido e quem citou o número numa mensagem", async () => {
+    const ids = async (search: string) =>
+      (await get(`/conversations?search=${encodeURIComponent(search)}`).expect(200)).body.items.map((c: { id: string }) => c.id);
+    const cited = await admin.message.create({
+      data: { tenantId: fx.a.id, conversationId: joaoChat.id, channelId: (await admin.conversation.findUniqueOrThrow({ where: { id: joaoChat.id } })).channelId, direction: "INBOUND", type: "TEXT", status: "DELIVERED", content: { text: "Cheguei com o pedido 485329" } },
+    });
+    expect(await ids("#485329")).toEqual([mariaChat.id, joaoChat.id]);
+    expect(await ids("485329")).toEqual([mariaChat.id, joaoChat.id]);
+    expect(await ids("999999")).toEqual([]);
+    await admin.message.delete({ where: { id: cited.id } });
+  });
+
   it("devolve as mensagens em ordem com os pedidos referenciados", async () => {
     const { body } = await get(`/conversations/${mariaChat.id}/messages`).expect(200);
     expect(body.messages.map((m: { type: string }) => m.type)).toEqual(["TEXT", "SYSTEM", "NOTE"]);

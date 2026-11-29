@@ -51,6 +51,19 @@ import { unansweredMessage } from "./unanswered.js";
 const PAGE_SIZE = 50;
 const MESSAGES_LIMIT = 200;
 
+/**
+ * Busca pelo número do pedido ("4523" ou "#4523"): a conversa ligada ao pedido e qualquer conversa (cliente ou
+ * entregador) com uma mensagem que cite o número, para achar, por exemplo, o entregador que falou desse pedido.
+ */
+function orderNumberSearch(search: string): Prisma.ConversationWhereInput[] {
+  const code = search.replace(/^#/, "").trim();
+  if (!/^\d{3,10}$/.test(code)) return [];
+  return [
+    { orders: { some: { displayCode: code } } },
+    { messages: { some: { content: { path: ["text"], string_contains: code } } } },
+  ];
+}
+
 /** Conversa aberta pelo alerta de fraude para um pedido sem conversa. */
 const TEAM_ONLY_REPLY = "O cliente não está nesta conversa: use uma nota interna.";
 
@@ -84,7 +97,7 @@ export class ConversationsService {
     };
     const where: Prisma.ConversationWhereInput = {
       ...(query.status && byStatus[query.status]),
-      ...(query.search && { contact: contactSearch(query.search, this.key) }),
+      ...(query.search && { AND: [{ OR: [{ contact: contactSearch(query.search, this.key) }, ...orderNumberSearch(query.search)] }] }),
     };
     const [rows, awaitingDecision] = await this.db.withTenants(scopeFor(auth, query.tenantId), (tx) =>
       Promise.all([
