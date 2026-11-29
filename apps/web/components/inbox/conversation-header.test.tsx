@@ -41,7 +41,7 @@ describe("Resolver com o cliente sem resposta", () => {
     show(true);
     fireEvent.click(screen.getByRole("button", { name: "Resolver" }));
     expect(await screen.findByText("O cliente está sem resposta")).toBeTruthy();
-    expect(screen.getByText(/Resolver mesmo assim conta como má conduta/)).toBeTruthy();
+    expect(screen.getByText(/resolver assim conta como má conduta/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Voltar e responder" }));
     await waitFor(() => expect(screen.queryByText("O cliente está sem resposta")).toBeNull());
     expect(resolves()).toHaveLength(0);
