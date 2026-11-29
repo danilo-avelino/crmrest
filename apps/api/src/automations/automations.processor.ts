@@ -62,7 +62,7 @@ export class AutomationsProcessor extends JobProcessor implements OnModuleInit {
     if (job.name === "menu-pix-sweep") return this.menuOrders.sweepPix();
     if (job.name === "meta-capi-sweep") return this.capi.sweep();
     if (job.name === "demo-reset") return this.demo.resetAll();
-    if (job.name === "ai-forward") return this.aiForward.forward(job.data.tenantId);
+    if (job.name === "ai-forward") return this.aiForward.forward((job.data as AiForwardJob).tenantId);
     const data = job.data as AutomationJob;
     const { tenantId, conversationId } = data;
     // Dish Desk pausado: as etapas agendadas (mesmo as de antes da pausa) não rodam.

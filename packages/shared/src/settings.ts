@@ -31,13 +31,10 @@ export type TenantSettingsDto = {
   businessHours: BusinessHours;
   orderForecast: OrderForecastSettings;
   reviewInvite: ReviewInviteSettings;
-  adminNotifications: AdminNotifications;
   /** Pausas no atendimento da loja (feriado, falta de energia), em Configurações → Horário. */
   closures: StoreClosure[];
   /** Dish Desk pausado: sem automações nem IA (ver PauseSettings). */
   paused: boolean;
-  /** WhatsApp do restaurante por onde as notificações saem (null: nenhum conectado). */
-  notificationChannel: string | null;
 };
 
 /** Os links guardados em `tenant.settings` (um valor fora do formato conta como nenhum link). */
@@ -110,7 +107,7 @@ export function pausedOf(settings: unknown): boolean {
   return z.looseObject({ paused: z.boolean().optional() }).safeParse(settings).data?.paused ?? false;
 }
 
-// ---------- Notificações ao administrador pelo WhatsApp ----------
+// ---------- Notificações pelo WhatsApp (do login) ----------
 
 export const ADMIN_PHONES_MAX = 5;
 
@@ -121,23 +118,28 @@ const AdminPhone = z
   .transform((value) => toE164(value)!);
 
 /**
- * Números do administrador que recebem, pelo WhatsApp do próprio restaurante, o alerta de má conduta (na hora em que a
- * revisão da IA bloqueia uma resposta) e o relatório semanal.
+ * Notificações do login (Configurações → Notificações): os números que recebem o alerta de má conduta e o relatório
+ * semanal dos restaurantes em que a pessoa é administradora, pelo WhatsApp escolhido (`channelId`).
  */
-export const AdminNotifications = z.object({
+export const UserNotifications = z.object({
   phones: z
     .array(AdminPhone)
     .max(ADMIN_PHONES_MAX, `No máximo ${ADMIN_PHONES_MAX} números.`)
     .transform((phones) => [...new Set(phones)]),
   misconduct: z.boolean(),
   weeklyReport: z.boolean(),
+  channelId: z.uuid().nullable(),
 });
-export type AdminNotifications = z.infer<typeof AdminNotifications>;
+export type UserNotifications = z.infer<typeof UserNotifications>;
 
-export function adminNotificationsOf(settings: unknown): AdminNotifications {
-  const saved = z.looseObject({ adminNotifications: AdminNotifications.optional() }).safeParse(settings).data?.adminNotifications;
-  return saved ?? { phones: [], misconduct: true, weeklyReport: true };
-}
+/** Um WhatsApp conectado de um restaurante em que a pessoa é administradora: as opções de remetente. */
+export type NotificationChannelOption = { id: string; name: string; tenantName: string };
+
+export type UserNotificationsDto = UserNotifications & {
+  channels: NotificationChannelOption[];
+  /** Os restaurantes que entram no relatório (onde a pessoa é administradora). */
+  tenants: string[];
+};
 
 /** As opções do menu de atendimento: fixas, porque a automação lê a resposta pelo número. */
 export const MENU_OPTIONS = "1 - Falar sobre um pedido\n2 - Fazer um pedido\n3 - Outro assunto";

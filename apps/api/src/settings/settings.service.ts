@@ -1,7 +1,5 @@
 import type { Prisma } from "@dishdesk/database";
 import {
-  type AdminNotifications,
-  adminNotificationsOf,
   type BusinessHours,
   businessHoursOf,
   closuresOf,
@@ -22,12 +20,11 @@ import {
 import { Injectable } from "@nestjs/common";
 import type { RequestAuth } from "../auth/auth.decorators.js";
 import { DatabaseService } from "../core/database.service.js";
-import { notificationChannelOf } from "../notifications/admin-notifications.service.js";
 import { adminScope, isTenantAdmin } from "./tenant-admin.js";
 
 /**
- * Configurações do restaurante editadas pelo painel: personalidade, links de pedido, horário de funcionamento,
- * notificações ao administrador pelo WhatsApp.
+ * Configurações do restaurante editadas pelo painel: personalidade, links de pedido, horário de funcionamento. As
+ * notificações pelo WhatsApp são do login (UserNotificationsController).
  */
 @Injectable()
 export class SettingsService {
@@ -42,7 +39,7 @@ export class SettingsService {
         select: { id: true, name: true, settings: true },
         orderBy: { name: "asc" },
       });
-      return Promise.all(tenants.map(async (tenant) => ({ ...tenant, channel: await notificationChannelOf(tx, tenant.id) })));
+      return tenants;
     });
     return tenants.map((tenant) => toDto(auth, tenant));
   }
@@ -67,10 +64,6 @@ export class SettingsService {
 
   updateReviewInvite(auth: RequestAuth, tenantId: string, body: ReviewInviteSettings): Promise<TenantSettingsDto> {
     return this.merge(auth, tenantId, { reviewInvite: body });
-  }
-
-  updateAdminNotifications(auth: RequestAuth, tenantId: string, body: AdminNotifications): Promise<TenantSettingsDto> {
-    return this.merge(auth, tenantId, { adminNotifications: body });
   }
 
   /** Pausa (ou retoma) as automações e a IA do restaurante; as mensagens continuam chegando. */
@@ -102,12 +95,11 @@ export class SettingsService {
     const tenant = await this.db.withTenants(adminScope(auth, tenantId), async (tx) => {
       const { settings } = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { settings: true } });
       const current = settings && typeof settings === "object" && !Array.isArray(settings) ? settings : {};
-      const tenant = await tx.tenant.update({
+      return tx.tenant.update({
         where: { id: tenantId },
         data: { settings: { ...current, ...(typeof patch === "function" ? patch(current) : patch) } as Prisma.InputJsonObject },
         select: { id: true, name: true, settings: true },
       });
-      return { ...tenant, channel: await notificationChannelOf(tx, tenantId) };
     });
     return toDto(auth, tenant);
   }
@@ -121,7 +113,7 @@ function weekHoursOf(settings: Prisma.JsonValue) {
 
 function toDto(
   auth: RequestAuth,
-  tenant: { id: string; name: string; settings: Prisma.JsonValue; channel: { name: string } | null },
+  tenant: { id: string; name: string; settings: Prisma.JsonValue },
 ): TenantSettingsDto {
   return {
     tenantId: tenant.id,
@@ -133,9 +125,7 @@ function toDto(
     businessHours: weekHoursOf(tenant.settings),
     orderForecast: orderForecastOf(tenant.settings),
     reviewInvite: reviewInviteOf(tenant.settings),
-    adminNotifications: adminNotificationsOf(tenant.settings),
     closures: closuresOf(tenant.settings),
     paused: pausedOf(tenant.settings),
-    notificationChannel: tenant.channel?.name ?? null,
   };
 }

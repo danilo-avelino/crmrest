@@ -24,10 +24,7 @@ const NAV: SideMenuGroup[] = [
   { group: "Conexões", items: [{ href: "/configuracoes/integracoes", label: "Integrações", icon: PlugIcon }] },
   {
     group: "Equipe",
-    items: [
-      { href: "/configuracoes/usuarios", label: "Usuários", icon: UsersIcon },
-      { href: "/configuracoes/notificacoes", label: "Notificações", icon: BellIcon },
-    ],
+    items: [{ href: "/configuracoes/usuarios", label: "Usuários", icon: UsersIcon }],
   },
   {
     group: "Conta",
@@ -36,6 +33,8 @@ const NAV: SideMenuGroup[] = [
       { href: "/configuracoes/pausa", label: "Pausa", icon: CirclePauseIcon },
     ],
   },
+  // Do login, não do restaurante escolhido no seletor.
+  { group: "Seu login", items: [{ href: "/configuracoes/notificacoes", label: "Notificações", icon: BellIcon }] },
 ];
 
 const SettingsTenantContext = createContext<SettingsTenant | null>(null);

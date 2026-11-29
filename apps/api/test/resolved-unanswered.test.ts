@@ -41,9 +41,8 @@ describe("má conduta: a avaliação do Jev decide se a conversa foi resolvida s
     fx = await createChannelFixture();
     await admin.tenantMember.updateMany({ where: { tenantId: fx.tenant.id, userId: fx.user.id }, data: { role: "ADMIN" } });
     await admin.tenantModule.create({ data: { tenantId: fx.tenant.id, module: "AI" } });
-    await admin.tenant.update({
-      where: { id: fx.tenant.id },
-      data: { settings: { adminNotifications: { phones: ["+5511955554444"], misconduct: true, weeklyReport: false } } },
+    await admin.userNotifications.create({
+      data: { userId: fx.user.id, phones: ["+5511955554444"], misconduct: true, weeklyReport: false, channelId: fx.whatsapp.id },
     });
     token = await accessTokenFor(app, fx.user.email, fx.tenant.id);
   });

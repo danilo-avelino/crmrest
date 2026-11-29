@@ -7,69 +7,95 @@ import { accessTokenFor, admin, createChannelFixture, createTestApp, startMockGr
 
 type SentText = { to: string; text: { body: string } };
 
-describe("notificações ao administrador pelo WhatsApp do restaurante", () => {
+describe("notificações do login pelo WhatsApp escolhido", () => {
   let app: INestApplication;
   let fx: Awaited<ReturnType<typeof createChannelFixture>>;
   let graph: Awaited<ReturnType<typeof startMockGraph>>;
   let token: string;
+  /** Segundo restaurante do mesmo administrador, sem WhatsApp. */
+  let branch: { id: string };
+  let branchInstagram: { id: string };
 
   beforeAll(async () => {
     graph = await startMockGraph();
     app = await createTestApp({ CHANNELS_DRY_RUN: "false", META_GRAPH_URL: graph.url });
     fx = await createChannelFixture();
     await admin.tenantMember.updateMany({ where: { tenantId: fx.tenant.id, userId: fx.user.id }, data: { role: "ADMIN" } });
+    branch = await admin.tenant.create({
+      data: { name: "Filial Pipeline", slug: `filial-${fx.tenant.id}`, members: { create: { userId: fx.user.id, role: "ADMIN" } } },
+    });
+    branchInstagram = await admin.channel.create({
+      data: { tenantId: branch.id, type: "INSTAGRAM", name: "@filial", externalId: `ig-${branch.id}`, credentials: Buffer.from(""), status: "CONNECTED" },
+    });
     token = await accessTokenFor(app, fx.user.email, fx.tenant.id);
   });
 
   afterAll(async () => {
+    if (branch) await admin.tenant.deleteMany({ where: { id: branch.id } });
     await fx?.cleanup();
     await app?.close();
     await graph?.close();
   });
 
-  const settings = (method: "put" | "post", path: string) =>
-    request(app.getHttpServer())[method](`/api/settings/${fx.tenant.id}${path}`).set("Authorization", `Bearer ${token}`);
-  /** Mensagens que o WhatsApp do restaurante mandou a um número. */
+  const api = (method: "get" | "put" | "post", path = "") =>
+    request(app.getHttpServer())[method](`/api/notifications${path}`).set("Authorization", `Bearer ${token}`);
+  /** Mensagens que o WhatsApp escolhido mandou a um número. */
   const sentTo = (phone: string) =>
     graph.requests.filter((req) => req.method === "POST" && (req.body as SentText | null)?.to === phone).map((req) => (req.body as SentText).text.body);
 
-  it("salva os números em E.164, sem repetidos, e recusa número inválido", async () => {
-    const { body } = await settings("put", "/admin-notifications")
-      .send({ phones: ["(11) 98765-4321", "+55 11 98765-4321", "86 99973-1647"], misconduct: true, weeklyReport: true })
-      .expect(200);
-    expect(body.adminNotifications).toEqual({ phones: ["+5511987654321", "+5586999731647"], misconduct: true, weeklyReport: true });
-    expect(body.notificationChannel).toBe("WHATSAPP");
-
-    await settings("put", "/admin-notifications").send({ phones: ["123"], misconduct: true, weeklyReport: true }).expect(400);
+  it("começa vazio, com os WhatsApp e os restaurantes em que o login é administrador", async () => {
+    const { body } = await api("get").expect(200);
+    expect(body).toEqual({
+      phones: [],
+      misconduct: true,
+      weeklyReport: true,
+      channelId: null,
+      channels: [{ id: fx.whatsapp.id, name: "WHATSAPP", tenantName: "Restaurante Pipeline" }],
+      tenants: ["Filial Pipeline", "Restaurante Pipeline"],
+    });
   });
 
-  it("relatório de teste: vai para cada número, pelo WhatsApp do restaurante, identificado como do Dish Desk", async () => {
-    const { body } = await settings("post", "/admin-notifications/test").expect(200);
+  it("salva os números em E.164, sem repetidos; recusa número inválido e canal que não é WhatsApp dos seus restaurantes", async () => {
+    const { body } = await api("put")
+      .send({ phones: ["(11) 98765-4321", "+55 11 98765-4321", "86 99973-1647"], misconduct: true, weeklyReport: true, channelId: fx.whatsapp.id })
+      .expect(200);
+    expect(body).toMatchObject({ phones: ["+5511987654321", "+5586999731647"], channelId: fx.whatsapp.id });
+
+    await api("put").send({ phones: ["123"], misconduct: true, weeklyReport: true, channelId: null }).expect(400);
+    await api("put").send({ phones: [], misconduct: true, weeklyReport: true, channelId: branchInstagram.id }).expect(422);
+  });
+
+  it("relatório de teste: um só, com os totais e uma linha por restaurante, para cada número", async () => {
+    const { body } = await api("post", "/test").expect(200);
     expect(body).toEqual({ sent: 2 });
     await vi.waitFor(() => expect(sentTo("5511987654321")).toHaveLength(1), { timeout: 15_000, interval: 100 });
     await vi.waitFor(() => expect(sentTo("5586999731647")).toHaveLength(1), { timeout: 15_000, interval: 100 });
     const [report] = sentTo("5511987654321");
     expect(report).toContain("📊 *Relatório semanal · Dish Desk*");
-    expect(report).toContain("🍽️ *Restaurante Pipeline*");
+    expect(report).toContain("🍽️ *2 restaurantes*");
+    expect(report).toContain("🏪 *POR RESTAURANTE*");
+    expect(report).toContain("*Filial Pipeline*");
+    expect(report).toContain("*Restaurante Pipeline*");
     expect(report).toContain("Configurações → Notificações");
   });
 
-  it("relatório de teste sem número salvo: recusa e explica", async () => {
-    await settings("put", "/admin-notifications").send({ phones: [], misconduct: true, weeklyReport: true }).expect(200);
-    const { body } = await settings("post", "/admin-notifications/test").expect(422);
-    expect(body.message).toBe("Cadastre e salve pelo menos um número.");
+  it("relatório de teste sem número ou sem WhatsApp salvo: recusa e explica", async () => {
+    await api("put").send({ phones: [], misconduct: true, weeklyReport: true, channelId: fx.whatsapp.id }).expect(200);
+    expect((await api("post", "/test").expect(422)).body.message).toBe("Cadastre e salve pelo menos um número.");
+    await api("put").send({ phones: ["11 91234-0000"], misconduct: true, weeklyReport: true, channelId: null }).expect(200);
+    expect((await api("post", "/test").expect(422)).body.message).toBe("Escolha e salve o WhatsApp por onde as notificações saem.");
   });
 
-  it("alerta de má conduta: vai para os números com o alerta ligado; desligado, não vai", async () => {
-    const contact = await admin.contact.create({ data: { tenantId: fx.tenant.id, name: "Ana Souza" } });
+  it("alerta de má conduta de um restaurante sem WhatsApp sai pelo WhatsApp escolhido; desligado, não sai", async () => {
+    const contact = await admin.contact.create({ data: { tenantId: branch.id, name: "Ana Souza" } });
     const conversation = await admin.conversation.create({
-      data: { tenantId: fx.tenant.id, contactId: contact.id, channelId: fx.whatsapp.id, status: "OPEN" },
+      data: { tenantId: branch.id, contactId: contact.id, channelId: branchInstagram.id, status: "OPEN" },
     });
     const blocked = await admin.message.create({
       data: {
-        tenantId: fx.tenant.id,
+        tenantId: branch.id,
         conversationId: conversation.id,
-        channelId: fx.whatsapp.id,
+        channelId: branchInstagram.id,
         direction: "INTERNAL",
         type: "TEXT",
         sentByUserId: fx.user.id,
@@ -78,14 +104,15 @@ describe("notificações ao administrador pelo WhatsApp do restaurante", () => {
     });
     const notifications = app.get(AdminNotificationsService);
 
-    await settings("put", "/admin-notifications").send({ phones: ["11 91234-5678"], misconduct: false, weeklyReport: true }).expect(200);
-    await notifications.misconduct(fx.tenant.id, blocked.id);
-    await settings("put", "/admin-notifications").send({ phones: ["11 91234-5678"], misconduct: true, weeklyReport: true }).expect(200);
-    await notifications.misconduct(fx.tenant.id, blocked.id);
+    await api("put").send({ phones: ["11 91234-5678"], misconduct: false, weeklyReport: true, channelId: fx.whatsapp.id }).expect(200);
+    await notifications.misconduct(branch.id, blocked.id);
+    await api("put").send({ phones: ["11 91234-5678"], misconduct: true, weeklyReport: true, channelId: fx.whatsapp.id }).expect(200);
+    await notifications.misconduct(branch.id, blocked.id);
 
     await vi.waitFor(() => expect(sentTo("5511912345678")).toHaveLength(1), { timeout: 15_000, interval: 100 });
     const [alert] = sentTo("5511912345678");
     expect(alert).toContain("🚨 *Alerta de má conduta · Dish Desk*");
+    expect(alert).toContain("🍽️ *Filial Pipeline*");
     expect(alert).toContain("A IA bloqueou uma resposta de *Atendente Pipeline* ao cliente *Ana Souza*");
     expect(alert).toContain('📝 *Mensagem:* "cala a boca vc"');
     expect(alert).toContain("❗ *Motivo:* Mandou o cliente calar a boca");
@@ -154,6 +181,18 @@ describe("textos das notificações", () => {
     expect(text).toContain("• IA: *83%* (20 atendimentos)");
     expect(text).toContain("• ✅ *90%* dos problemas resolvidos");
     expect(text).toContain("🚨 *1* alerta de má conduta na semana");
+  });
+
+  it("relatório de vários restaurantes: uma linha por restaurante; de um só, sem a seção", () => {
+    const quiet = { ...report(null), summary: { ratings: 0, averageScore: null, answered: 0, averageResponseSeconds: null, handoffs: 1 } };
+    const group = weeklyReportText("2 restaurantes", 10, report(null), from, to, [
+      { name: "Aglio Nero", conversations: 7, report: report(null) },
+      { name: "Nippon", conversations: 1, report: quiet },
+    ]);
+    expect(group).toContain("🍽️ *2 restaurantes*");
+    expect(group).toContain("*Aglio Nero*\n💬 7 conversas · 🙋 12 chamados · ⏱️ 3 min · ⭐ 4,5");
+    expect(group).toContain("*Nippon*\n💬 1 conversa · 🙋 1 chamado");
+    expect(weeklyReportText("Mobydick", 1, report(null), from, to)).not.toContain("POR RESTAURANTE");
   });
 
   it("restaurante sem o módulo de IA: sem motivos, sem IA e sem má conduta", () => {

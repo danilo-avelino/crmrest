@@ -147,7 +147,6 @@ function demoSettings(): Prisma.InputJsonObject {
     ],
     orderForecast: { showQueue: true },
     reviewInvite: { enabled: true },
-    adminNotifications: { phones: ["+5511900009001"], misconduct: true, weeklyReport: true },
     paused: false,
     menuStore: {
       address: { street: "Rua das Begônias", number: "410", district: "Vila Mariana", city: "São Paulo", state: "SP", zip: "04101-000" },

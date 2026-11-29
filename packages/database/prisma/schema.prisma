@@ -141,10 +141,27 @@ model User {
   productSuggestions    ProductSuggestion[]
   supportTickets        SupportTicket[]
   menuImportRequests    MenuImportRequest[]
+  notifications         UserNotifications?
   alertDecidedOrders    Order[] @relation("OrderAlertDecidedBy")
   fraudMarkedOrders     Order[] @relation("OrderFraudMarkedBy")
 
   @@map("users")
+}
+
+// Notificações pelo WhatsApp (Configurações → Notificações): são do login, não de um restaurante. O relatório semanal
+// junta os restaurantes em que a pessoa é administradora; o alerta de má conduta de um restaurante vai para os
+// administradores dele. Tudo sai pelo WhatsApp escolhido (`channelId`), de um desses restaurantes.
+model UserNotifications {
+  userId       String   @id @map("user_id") @db.Uuid
+  phones       String[] @default([]) // E.164
+  misconduct   Boolean  @default(true)
+  weeklyReport Boolean  @default(true) @map("weekly_report")
+  channelId    String?  @map("channel_id") @db.Uuid // sem FK: o canal é conferido a cada envio
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_notifications")
 }
 
 // Sessão de login: guarda o hash do refresh token e o restaurante (ou painel master) escolhido.

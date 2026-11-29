@@ -97,6 +97,7 @@ import { SuggestionsService } from "./suggestions/suggestions.service.js";
 import { EvolutionWebhookController } from "./webhooks/evolution-webhook.controller.js";
 import { InfinitepayWebhookController } from "./webhooks/infinitepay-webhook.controller.js";
 import { AdminNotificationsService } from "./notifications/admin-notifications.service.js";
+import { UserNotificationsController } from "./notifications/user-notifications.controller.js";
 import { MetaWebhookController } from "./webhooks/meta-webhook.controller.js";
 import { StripeWebhookController } from "./webhooks/stripe-webhook.controller.js";
 import { PagarmeWebhookController } from "./webhooks/pagarme-webhook.controller.js";
@@ -112,6 +113,7 @@ import { PagarmeWebhookController } from "./webhooks/pagarme-webhook.controller.
     TeamController,
     IfoodChatController,
     SettingsController,
+    UserNotificationsController,
     IntegrationsController,
     QuickRepliesController,
     MembersController,

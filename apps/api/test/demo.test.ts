@@ -88,7 +88,7 @@ describe("conta de demonstração", () => {
     await request(server).post(`/api/integrations/${demo.tenant.id}`).set(auth).send({ type: "WHATSAPP" }).expect(422).expect((res) => expect(res.body).toMatchObject(blocked));
     await request(server).post(`/api/integrations/${demo.tenant.id}/whatsapp/qr`).set(auth).send({}).expect(422);
     await request(server).post("/api/auth/billing/checkout").send({ tenantId: demo.tenant.id, plan: "MONTHLY" }).expect(422);
-    await request(server).post(`/api/settings/${demo.tenant.id}/admin-notifications/test`).set(auth).expect(422);
+    await request(server).post("/api/notifications/test").set(auth).expect(422);
     expect(graph.requests).toEqual([]);
   });
 

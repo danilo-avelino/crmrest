@@ -30,8 +30,8 @@ export type OutboundJob = { tenantId: string; messageId: string };
 export type AutomationJob = { tenantId: string; conversationId: string; ifood?: { event: InboundEvent; orderId: string } };
 /** "ai-forward" (fila automations): as conversas que esperavam um atendente vão para a equipe, se houver alguém. */
 export type AiForwardJob = { tenantId: string };
-/** "admin-message" (fila automations): notificação ao administrador (alerta ou relatório) para um número dele. */
-export type AdminMessageJob = { tenantId: string; phone: string; text: string };
+/** "admin-message" (fila automations): notificação (alerta ou relatório) para um número do login, pelo WhatsApp que ele escolheu. */
+export type AdminMessageJob = { userId: string; phone: string; text: string };
 /** Uma página da base de clientes do Cardápio Web; `imported` soma o que as páginas anteriores trouxeram. */
 export type CardapioWebImportJob = { tenantId: string; channelId: string; page: number; imported: number };
 /** Uma página dos pedidos antigos (concluídos e cancelados) do Cardápio Web: `window` é o período de 6 meses, contado para trás desde `until`. */

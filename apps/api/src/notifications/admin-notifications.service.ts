@@ -1,7 +1,15 @@
 import type { TenantTx } from "@dishdesk/database";
-import { adminNotificationsOf, type MessageContent, pausedOf, type RatingsReportDto, TEAM_REASONS } from "@dishdesk/shared";
+import {
+  type MessageContent,
+  type NotificationChannelOption,
+  pausedOf,
+  type RatingsReportDto,
+  TEAM_REASONS,
+  type UserNotifications,
+  type UserNotificationsDto,
+} from "@dishdesk/shared";
 import { InjectQueue } from "@nestjs/bullmq";
-import { Injectable, Logger, type OnModuleInit, UnprocessableEntityException } from "@nestjs/common";
+import { ForbiddenException, Injectable, Logger, type OnModuleInit, UnprocessableEntityException } from "@nestjs/common";
 import * as Sentry from "@sentry/nestjs";
 import type { Queue } from "bullmq";
 import { PermanentSendError } from "../connectors/connector.js";
@@ -13,14 +21,15 @@ import { ReportsService } from "../reports/reports.service.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 const RULE = "━━━━━━━━━━━━━━━";
-const FOOTER = "_Mensagem automática do Dish Desk, enviada pelo WhatsApp do restaurante. Para não receber mais, desligue em Configurações → Notificações._";
+const FOOTER = "_Mensagem automática do Dish Desk. Para não receber mais, desligue em Configurações → Notificações._";
+const DEFAULTS = { phones: [], misconduct: true, weeklyReport: true, channelId: null } satisfies UserNotifications;
 
-/** O WhatsApp do restaurante por onde saem as notificações: o primeiro conectado (ou com erro, que ainda pode enviar). */
-export function notificationChannelOf(tx: TenantTx, tenantId: string) {
-  return tx.channel.findFirst({
-    where: { tenantId, type: "WHATSAPP", deletedAt: null, status: { not: "DISCONNECTED" } },
+/** Os WhatsApp por onde as notificações podem sair: os conectados (ou com erro, que ainda pode enviar) dos restaurantes. */
+function whatsappChannelsOf(tx: TenantTx, tenantIds: string[]) {
+  return tx.channel.findMany({
+    where: { tenantId: { in: tenantIds }, type: "WHATSAPP", deletedAt: null, status: { not: "DISCONNECTED" } },
     orderBy: { id: "asc" },
-    select: { id: true, name: true, externalId: true, credentials: true },
+    select: { id: true, tenantId: true, name: true, externalId: true, credentials: true, tenant: { select: { name: true } } },
   });
 }
 
@@ -71,8 +80,14 @@ export function misconductText(alert: {
   ].join("\n");
 }
 
-/** Relatório semanal: atendimento, tempo de resposta, motivos dos chamados e avaliações dos últimos 7 dias. */
-export function weeklyReportText(restaurant: string, conversations: number, report: RatingsReportDto, from: Date, to: Date): string {
+/** Uma linha do relatório por restaurante (quando o login administra mais de um). */
+export type StoreReport = { name: string; conversations: number; report: RatingsReportDto };
+
+/**
+ * Relatório semanal: atendimento, tempo de resposta, motivos dos chamados e avaliações dos últimos 7 dias. Com mais de um
+ * restaurante (`stores`), os totais são do grupo e, embaixo, vem uma linha por restaurante.
+ */
+export function weeklyReportText(restaurant: string, conversations: number, report: RatingsReportDto, from: Date, to: Date, stores: StoreReport[] = []): string {
   const { summary, unanswered, ai } = report;
   const lines = ["📊 *Relatório semanal · Dish Desk*", `🍽️ *${restaurant}*`, `📅 ${dayMonth(from)} a ${dayMonth(to)} (últimos 7 dias)`, "", RULE, ""];
 
@@ -102,13 +117,27 @@ export function weeklyReportText(restaurant: string, conversations: number, repo
   if (ai?.misconduct.length) {
     lines.push("", `🚨 *${number(ai.misconduct.length)}* ${ai.misconduct.length === 1 ? "alerta" : "alertas"} de má conduta na semana`);
   }
+  if (stores.length > 1) {
+    lines.push("", RULE, "", "🏪 *POR RESTAURANTE*");
+    for (const store of stores) {
+      const { summary } = store.report;
+      const parts = [
+        `💬 ${number(store.conversations)} ${store.conversations === 1 ? "conversa" : "conversas"}`,
+        `🙋 ${number(summary.handoffs)} ${summary.handoffs === 1 ? "chamado" : "chamados"}`,
+        summary.averageResponseSeconds === null ? null : `⏱️ ${duration(summary.averageResponseSeconds)}`,
+        summary.averageScore === null ? null : `⭐ ${number(summary.averageScore)}`,
+      ];
+      lines.push("", `*${store.name}*`, parts.filter((part) => part !== null).join(" · "));
+    }
+  }
   lines.push("", RULE, FOOTER);
   return lines.join("\n");
 }
 
 /**
- * Notificações ao administrador pelo WhatsApp do próprio restaurante (Configurações → Notificações): o alerta de má
- * conduta e o relatório semanal, toda segunda às 9h. Cada número é um job "admin-message", que tenta de novo sozinho.
+ * Notificações pelo WhatsApp, configuradas no login (Configurações → Notificações): o alerta de má conduta de um
+ * restaurante vai para os administradores dele; o relatório semanal, toda segunda às 9h, junta os restaurantes de cada
+ * login. Saem pelo WhatsApp escolhido pela pessoa. Cada número é um job "admin-message", que tenta de novo sozinho.
  */
 @Injectable()
 export class AdminNotificationsService implements OnModuleInit {
@@ -126,28 +155,80 @@ export class AdminNotificationsService implements OnModuleInit {
     await this.queue.upsertJobScheduler("admin-weekly-report", { pattern: "0 9 * * 1", tz: "America/Sao_Paulo" }, { name: "admin-weekly-report" });
   }
 
+  /** Os restaurantes ativos em que o login é administrador (os do relatório e os dos WhatsApp que ele pode escolher). */
+  private async adminTenantsOf(userId: string) {
+    const members = await this.db.withTenants({ tenantIds: [], userId }, (tx) =>
+      tx.tenantMember.findMany({
+        where: { userId, role: "ADMIN", isActive: true, tenant: { status: "ACTIVE" } },
+        select: { tenant: { select: { id: true, name: true, settings: true } } },
+        orderBy: { tenant: { name: "asc" } },
+      }),
+    );
+    return members.map((member) => member.tenant);
+  }
+
+  /** A configuração do login, as opções de WhatsApp e os restaurantes do relatório. Sem restaurante como administrador, recusa. */
+  async get(userId: string): Promise<UserNotificationsDto> {
+    const tenants = await this.adminTenantsOf(userId);
+    if (!tenants.length) throw new ForbiddenException("Só o administrador de um restaurante recebe notificações.");
+    const { row, channels } = await this.db.withTenants({ tenantIds: tenants.map((tenant) => tenant.id), userId }, async (tx) => ({
+      row: await tx.userNotifications.findUnique({ where: { userId } }),
+      channels: await whatsappChannelsOf(
+        tx,
+        tenants.map((tenant) => tenant.id),
+      ),
+    }));
+    const options: NotificationChannelOption[] = channels.map((channel) => ({ id: channel.id, name: channel.name, tenantName: channel.tenant.name }));
+    const saved = row ? { phones: row.phones, misconduct: row.misconduct, weeklyReport: row.weeklyReport, channelId: row.channelId } : DEFAULTS;
+    // O WhatsApp escolhido foi desconectado ou apagado: aparece como nenhum.
+    const channelId = options.some((option) => option.id === saved.channelId) ? saved.channelId : null;
+    return { ...saved, channelId, channels: options, tenants: tenants.map((tenant) => tenant.name) };
+  }
+
+  async update(userId: string, body: UserNotifications): Promise<UserNotificationsDto> {
+    const tenants = await this.adminTenantsOf(userId);
+    if (!tenants.length) throw new ForbiddenException("Só o administrador de um restaurante recebe notificações.");
+    await this.db.withTenants({ tenantIds: tenants.map((tenant) => tenant.id), userId }, async (tx) => {
+      if (body.channelId) {
+        const channels = await whatsappChannelsOf(
+          tx,
+          tenants.map((tenant) => tenant.id),
+        );
+        if (!channels.some((channel) => channel.id === body.channelId)) throw new UnprocessableEntityException("Escolha um WhatsApp conectado.");
+      }
+      await tx.userNotifications.upsert({ where: { userId }, create: { userId, ...body }, update: body });
+    });
+    return this.get(userId);
+  }
+
   /**
    * Má conduta (resposta bloqueada pelo AiReviewService ou conversa resolvida sem responder ao cliente, no
-   * ConversationsService): avisa os números do administrador, se ele quiser.
+   * ConversationsService): avisa os administradores do restaurante que ligaram o alerta.
    */
   async misconduct(tenantId: string, messageId: string): Promise<void> {
-    const text = await this.db.withTenants({ tenantIds: [tenantId] }, async (tx) => {
+    const alert = await this.db.withTenants({ tenantIds: [tenantId] }, async (tx) => {
       const message = await tx.message.findUnique({
         where: { id: messageId },
         select: {
           content: true,
           sentByUserId: true,
           createdAt: true,
-          tenant: { select: { name: true, settings: true } },
+          tenant: { select: { name: true } },
           conversation: { select: { contact: { select: { name: true } } } },
         },
       });
-      if (!message || !adminNotificationsOf(message.tenant.settings).misconduct) return null;
+      if (!message) return null;
+      const admins = await tx.tenantMember.findMany({ where: { tenantId, role: "ADMIN", isActive: true }, select: { userId: true } });
+      const recipients = await tx.userNotifications.findMany({
+        where: { userId: { in: admins.map((member) => member.userId) }, misconduct: true },
+        select: { userId: true },
+      });
+      if (!recipients.length) return null;
       const agent = message.sentByUserId
         ? await tx.tenantMember.findFirst({ where: { tenantId, userId: message.sentByUserId }, select: { user: { select: { name: true } } } })
         : null;
       const content = message.content as MessageContent;
-      return misconductText({
+      const text = misconductText({
         restaurant: message.tenant.name,
         agent: agent?.user.name ?? null,
         contact: message.conversation.contact.name,
@@ -156,60 +237,106 @@ export class AdminNotificationsService implements OnModuleInit {
         at: message.createdAt,
         unanswered: content.event === "resolved_unanswered",
       });
+      return { text, userIds: recipients.map((row) => row.userId) };
     });
-    if (text) await this.enqueue(tenantId, text);
+    if (!alert) return;
+    for (const userId of alert.userIds) await this.enqueue(userId, alert.text);
   }
 
-  /** Segunda às 9h: o relatório de cada restaurante que quer recebê-lo. */
+  /** Segunda às 9h: um relatório por login que quer recebê-lo, com os restaurantes dele. */
   async weeklyAll(now = new Date()): Promise<void> {
     const tenants = await this.db.client.$queryRaw<{ id: string }[]>`SELECT id FROM app.active_tenants()`;
+    const userIds = new Set<string>();
     for (const { id: tenantId } of await withoutDemo(this.db, tenants, (tenant) => tenant.id)) {
+      const rows = await this.db.withTenants({ tenantIds: [tenantId] }, async (tx) => {
+        const admins = await tx.tenantMember.findMany({ where: { tenantId, role: "ADMIN", isActive: true }, select: { userId: true } });
+        return tx.userNotifications.findMany({ where: { userId: { in: admins.map((member) => member.userId) }, weeklyReport: true }, select: { userId: true } });
+      });
+      for (const row of rows) userIds.add(row.userId);
+    }
+    for (const userId of userIds) {
       try {
-        await this.weekly(tenantId, now);
+        await this.weekly(userId, now);
       } catch (error) {
-        // Segue para os outros restaurantes.
-        this.logger.warn({ tenantId, err: error }, "Relatório semanal não enviado");
-        Sentry.captureException(error, { tags: { tenantId } });
+        // Segue para os outros logins.
+        this.logger.warn({ userId, err: error }, "Relatório semanal não enviado");
+        Sentry.captureException(error, { tags: { userId } });
       }
     }
   }
 
-  /** O relatório dos últimos 7 dias; `test` (botão da aba Notificações) envia mesmo com o relatório desligado. */
-  async weekly(tenantId: string, now = new Date(), test = false): Promise<number> {
-    const scope = { tenantIds: [tenantId] };
+  /**
+   * O relatório dos últimos 7 dias dos restaurantes do login. `test` (botão da página Notificações) envia mesmo com o
+   * relatório desligado e com restaurantes pausados (o automático deixa os pausados de fora).
+   */
+  async weekly(userId: string, now = new Date(), test = false): Promise<number> {
     const from = new Date(now.getTime() - 7 * DAY);
-    const tenant = await this.db.withTenants(scope, async (tx) => {
-      const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { name: true, settings: true } });
-      const [{ total }] = await tx.$queryRaw<[{ total: number }]>`
-        SELECT count(DISTINCT conversation_id)::int AS total FROM messages
-        WHERE tenant_id = ${tenantId}::uuid AND direction = 'INBOUND' AND created_at >= ${from}`;
-      return { ...tenant, conversations: total };
-    });
-    const settings = adminNotificationsOf(tenant.settings);
-    // Pausado: o relatório automático não sai (o de teste, pedido pelo botão, sai).
-    if (!test && (!settings.weeklyReport || pausedOf(tenant.settings))) return 0;
-    const report = await this.reports.report(scope, [tenantId], from);
-    return this.enqueue(tenantId, weeklyReportText(tenant.name, tenant.conversations, report, from, now), test);
+    const all = await withoutDemo(this.db, await this.adminTenantsOf(userId), (tenant) => tenant.id);
+    const tenants = test ? all : all.filter((tenant) => !pausedOf(tenant.settings));
+    const tenantIds = tenants.map((tenant) => tenant.id);
+    const scope = { tenantIds, userId };
+    const row = tenantIds.length ? await this.db.withTenants(scope, (tx) => tx.userNotifications.findUnique({ where: { userId } })) : null;
+    if (!test && !row?.weeklyReport) return 0;
+    if (!tenantIds.length) {
+      if (test) throw new UnprocessableEntityException("Nenhum restaurante seu para o relatório.");
+      return 0;
+    }
+
+    const counts = await this.db.withTenants(scope, (tx) =>
+      tx.$queryRaw<{ tenant_id: string; total: number }[]>`
+        SELECT tenant_id, count(DISTINCT conversation_id)::int AS total FROM messages
+        WHERE tenant_id = ANY (${tenantIds}::uuid[]) AND direction = 'INBOUND' AND created_at >= ${from}
+        GROUP BY tenant_id`,
+    );
+    const conversationsOf = (tenantId: string) => counts.find((count) => count.tenant_id === tenantId)?.total ?? 0;
+    const report = await this.reports.report(scope, tenantIds, from);
+    const stores =
+      tenants.length > 1
+        ? await Promise.all(
+            tenants.map(async (tenant) => ({
+              name: tenant.name,
+              conversations: conversationsOf(tenant.id),
+              report: await this.reports.report({ tenantIds: [tenant.id], userId }, [tenant.id], from),
+            })),
+          )
+        : [];
+    const label = tenants.length === 1 ? tenants[0]!.name : `${tenants.length} restaurantes`;
+    const total = tenantIds.reduce((sum, tenantId) => sum + conversationsOf(tenantId), 0);
+    return this.enqueue(userId, weeklyReportText(label, total, report, from, now, stores), test);
   }
 
-  /** Um job por número do administrador; `strict` recusa quando não há para quem nem por onde enviar. */
-  private async enqueue(tenantId: string, text: string, strict = false): Promise<number> {
-    const { phones, channel } = await this.db.withTenants({ tenantIds: [tenantId] }, async (tx) => {
-      const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { settings: true } });
-      return { phones: adminNotificationsOf(tenant.settings).phones, channel: await notificationChannelOf(tx, tenantId) };
+  /** O WhatsApp escolhido pelo login, se ainda está conectado num restaurante em que ele é administrador. */
+  private async senderOf(userId: string) {
+    const tenants = await this.adminTenantsOf(userId);
+    if (!tenants.length) return { phones: [], channel: null };
+    return this.db.withTenants({ tenantIds: tenants.map((tenant) => tenant.id), userId }, async (tx) => {
+      const row = await tx.userNotifications.findUnique({ where: { userId } });
+      const channels = row?.channelId
+        ? await whatsappChannelsOf(
+            tx,
+            tenants.map((tenant) => tenant.id),
+          )
+        : [];
+      return { phones: row?.phones ?? [], channel: channels.find((channel) => channel.id === row?.channelId) ?? null };
     });
+  }
+
+  /** Um job por número do login; `strict` recusa quando não há para quem nem por onde enviar. */
+  private async enqueue(userId: string, text: string, strict = false): Promise<number> {
+    const { phones, channel } = await this.senderOf(userId);
     if (strict && !phones.length) throw new UnprocessableEntityException("Cadastre e salve pelo menos um número.");
-    if (strict && !channel) throw new UnprocessableEntityException("Conecte um WhatsApp em Integrações para enviar as notificações.");
+    if (strict && !channel) throw new UnprocessableEntityException("Escolha e salve o WhatsApp por onde as notificações saem.");
     if (!channel) return 0;
-    await this.queue.addBulk(phones.map((phone) => ({ name: "admin-message", data: { tenantId, phone, text } })));
+    await this.queue.addBulk(phones.map((phone) => ({ name: "admin-message", data: { userId, phone, text } })));
     return phones.length;
   }
 
-  /** Job "admin-message": envia pelo WhatsApp do restaurante. Falha permanente (número inválido, canal recusado) não repete. */
-  async send({ tenantId, phone, text }: AdminMessageJob): Promise<void> {
-    if (await isDemoTenant(this.db, tenantId)) return; // conta de demonstração: nenhum aviso sai pelo WhatsApp
-    const channel = await this.db.withTenants({ tenantIds: [tenantId] }, (tx) => notificationChannelOf(tx, tenantId));
+  /** Job "admin-message": envia pelo WhatsApp escolhido. Falha permanente (número inválido, canal recusado) não repete. */
+  async send({ userId, phone, text }: AdminMessageJob): Promise<void> {
+    if (!userId) return; // job do formato antigo (por restaurante), da fila antes da mudança
+    const { channel } = await this.senderOf(userId);
     if (!channel) return; // o WhatsApp foi desconectado depois do agendamento
+    if (await isDemoTenant(this.db, channel.tenantId)) return; // conta de demonstração: nenhum aviso sai pelo WhatsApp
     const secrets = this.connectors.secrets(channel.credentials);
     const connector = this.connectors.get("WHATSAPP", secrets)!;
     // WhatsApp por QR Code: quem envia é a instância da Evolution, não o número.
@@ -218,7 +345,7 @@ export class AdminNotificationsService implements OnModuleInit {
       await connector.send(target, { type: "TEXT", text });
     } catch (error) {
       if (!(error instanceof PermanentSendError)) throw error;
-      this.logger.warn({ tenantId, err: error }, "Notificação ao administrador não enviada");
+      this.logger.warn({ userId, err: error }, "Notificação não enviada");
     }
   }
 }
