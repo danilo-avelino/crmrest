@@ -63,6 +63,10 @@ describe("artigos do blog", () => {
     }
   });
 
+  it("saem completos, sem trecho a preencher ou conferir", () => {
+    for (const post of allPosts()) expect(pendingPlaceholders(post), post.slug).toEqual([]);
+  });
+
   it("acha o que falta preencher", () => {
     const base = getPost(PILAR);
     if (!base) throw new Error("pilar sumiu");

@@ -9,6 +9,7 @@ export const pilarPost: BlogPost = {
     "Como organizar a operação de delivery do restaurante: atendimento nos apps e no WhatsApp, avaliações, tempo de despacho, cliente próprio e embalagem.",
   topic: "Guia",
   publishedAt: "2026-11-28",
+  updatedAt: "2026-11-29",
   related: ["tempo-de-preparo-x-tempo-de-despacho", "contestar-avaliacao-ifood"],
   cta: {
     title: "Todos os canais num painel só",
@@ -35,10 +36,6 @@ export const pilarPost: BlogPost = {
 A operação de delivery é tudo o que acontece entre o cliente abrir o app e a comida chegar boa na mão dele: atender, produzir, despachar e fazer esse cliente voltar. Quando uma parte falha, a nota cai e o pedido seguinte não vem.
 
 Este guia junta as sete partes da operação e diz, para cada uma, o que olhar primeiro. Cada parte ganha artigos próprios aqui no blog.
-
-> **Na nossa operação**
->
-> {{PREENCHER: em duas ou três frases, quem escreve este blog e que operação roda hoje (por exemplo, quantas marcas e quantos pedidos por mês), só com os números que você aceita mostrar.}}
 
 ## O que entra na operação de delivery?
 
