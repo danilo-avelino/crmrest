@@ -139,7 +139,6 @@ function Comparison({ pair, onDone }: { pair: DuplicatePair; onDone: () => void 
   const { request } = useAuth();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [confirming, setConfirming] = useState(false);
   const [blocked, setBlocked] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { keep, other, reasons } = pair;
@@ -162,7 +161,6 @@ function Comparison({ pair, onDone }: { pair: DuplicatePair; onDone: () => void 
       // Telefone ou CPF mudou depois de entrar na fila: são pessoas diferentes.
       if (failure instanceof ApiError && failure.status === 409) setBlocked(failure.message);
       else setError(failure instanceof ApiError ? failure.message : "Não foi possível unir os cadastros.");
-      setConfirming(false);
     }
   };
   const dismiss = async () => {
@@ -302,28 +300,6 @@ function Comparison({ pair, onDone }: { pair: DuplicatePair; onDone: () => void 
               Próximo par
             </Button>
           </div>
-        ) : confirming ? (
-          <div className="theme-light flex items-center gap-4 rounded-xl bg-ink px-5 py-4">
-            <div className="flex-1">
-              <div className="mb-1 font-heading text-[15px] font-bold text-paper">Unir cadastros?</div>
-              <p className="text-[12.5px] leading-normal text-ink-3">
-                Esta ação é irreversível. O cadastro mais novo ({nameOf(other)}) será removido, e os dados dele vão para o mais
-                antigo ({nameOf(keep)}).
-              </p>
-            </div>
-            <div className="flex shrink-0 gap-2">
-              <Button variant="accent" onClick={merge}>
-                Confirmar e unir
-              </Button>
-              <Button
-                variant="ghost"
-                className="border-[#3D3A34] text-ink-3 hover:bg-[#2D2A24] hover:text-paper"
-                onClick={() => setConfirming(false)}
-              >
-                Cancelar
-              </Button>
-            </div>
-          </div>
         ) : (
           <div className="flex items-center gap-6">
             <p className="min-w-0 flex-1 text-[12.5px] leading-normal text-ink-2">
@@ -335,7 +311,7 @@ function Comparison({ pair, onDone }: { pair: DuplicatePair; onDone: () => void 
               <Button variant="outline" onClick={dismiss}>
                 Não são a mesma pessoa
               </Button>
-              <Button onClick={() => setConfirming(true)}>Unir cadastros</Button>
+              <Button onClick={merge}>Unir cadastros</Button>
             </div>
           </div>
         )}
