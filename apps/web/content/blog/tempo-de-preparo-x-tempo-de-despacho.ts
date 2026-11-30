@@ -8,6 +8,7 @@ export const despachoPost: BlogPost = {
     "Tempo de preparo vai até o pedido ficar pronto. Tempo de despacho vai até ele sair com o entregador. Veja como medir os dois e cortar a espera entre eles.",
   topic: "Tempo e logística",
   publishedAt: "2026-11-28",
+  updatedAt: "2026-11-29",
   related: ["contestar-avaliacao-ifood", "operacao-de-delivery"],
   cta: {
     title: "Saiba quando cada pedido sai sem perguntar à cozinha",
@@ -71,9 +72,11 @@ Preparo é pronto menos aceite. Despacho é saída menos aceite. Espera é saíd
 
 Olhe a mediana e os 10% piores pedidos de cada turno, não a média do dia. A média esconde o pico, e é no pico que a nota cai.
 
-> **Na nossa operação**
+> **Exemplo de conta, com números hipotéticos**
 >
-> {{PREENCHER: o tempo de preparo e o tempo de despacho medianos de uma das suas marcas no almoço e no jantar, a espera entre eles e o que mudou nas avaliações depois do ajuste.}}
+> Um pedido aceito às 12h05, pronto às 12h20 e que saiu às 12h33 teve 15 minutos de preparo, 28 de despacho e 13 de espera no balcão.
+>
+> Faça essa conta para todos os pedidos do turno e ordene pela espera. Os pedidos do fim da lista mostram em que horário o balcão trava.
 
 ## Quanto de espera é aceitável?
 

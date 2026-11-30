@@ -8,6 +8,7 @@ export const contestarAvaliacaoPost: BlogPost = {
     "Avaliação injusta no iFood raramente é removida. Veja o que o iFood descarta, o que fica e como a resposta certa pode fazer o cliente rever a nota.",
   topic: "Reputação e avaliações",
   publishedAt: "2026-11-28",
+  updatedAt: "2026-11-29",
   related: ["tempo-de-preparo-x-tempo-de-despacho", "operacao-de-delivery"],
   cta: {
     title: "Atendimento do iFood, WhatsApp e Instagram no mesmo lugar",
@@ -56,11 +57,11 @@ Crítica que segue a política fica no app. O iFood cita como válidas as críti
 
 Pedir a remoção dessas avaliações gasta tempo e não muda a nota.
 
-## Como pedir a revisão de uma avaliação irregular?
+## Dá para pedir ao iFood que revise uma avaliação?
 
-{{CONFERIR: o caminho atual no Portal do Parceiro para pedir que o iFood revise uma avaliação que fere a política (por exemplo, pelos chamados de ajuda) e o que o iFood pede para analisar.}}
+As regras do iFood para parceiros não descrevem um pedido de revisão feito pela loja. Segundo o iFood, o fluxo atual deixa a loja gerenciar as avaliações e a relação com o cliente "sem a participação do iFood como decisor". O filtro de comentários irregulares é automático e acontece antes de a avaliação chegar à loja.
 
-Antes de abrir o pedido, junte:
+Se mesmo assim uma avaliação com ofensa ou suspeita de fraude ficou publicada, fale com o suporte do iFood pelo Portal do Parceiro. Antes, junte:
 
 1. O número do pedido e a data da avaliação.
 2. O trecho do comentário que fere a política: a ofensa, o assunto de logística do iFood, o indício de fraude.
@@ -71,6 +72,8 @@ Seja específico. Diga qual regra o comentário quebra, e não por que você dis
 ## Qual o prazo para responder uma avaliação no iFood?
 
 Pelas regras do iFood, o cliente tem 7 dias depois da compra para avaliar, e a loja tem 5 dias para responder. Depois de enviada, a resposta só pode ser editada por 10 minutos, então revise antes de mandar.
+
+No Portal do Parceiro, as avaliações ficam na aba Avaliação, em "Avaliações e Comentários". Clique no número do pedido para ver a nota, o comentário e responder.
 
 A resposta é pública: aparece para quem abre as avaliações da sua loja. Escreva pensando no próximo cliente, não só em quem reclamou.
 
@@ -101,8 +104,10 @@ A maioria das avaliações que parecem injustas tem uma causa real que a loja n�
 
 Depois, leia as avaliações por motivo, e não uma a uma, como explica o [guia da operação de delivery](/blog/operacao-de-delivery#avaliacoes-o-que-fazer-quando-a-nota-cai).
 
-> **Na nossa operação**
+> **Antes de enviar a resposta**
 >
-> {{PREENCHER: quantas avaliações negativas uma das suas marcas respondeu num mês, quantas tiveram a nota revista pelo cliente e um exemplo de resposta que funcionou, sem dados do cliente.}}
+> Abra o pedido e o chat e confirme o que aconteceu. Tire da resposta qualquer dado do pedido ou do cliente.
+>
+> Leia o texto em voz alta. Se soar como discussão, reescreva: depois de enviada, a resposta só pode ser editada por 10 minutos.
 `,
 };
